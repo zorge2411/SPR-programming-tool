@@ -1,0 +1,267 @@
+"""
+SPR 7800S Developer CLI Harness.
+A thin wrapper over the SPRRadio driver that parses arguments,
+formats successful outputs, and maps common USB exceptions to
+actionable, user-friendly error messages.
+"""
+
+import argparse
+import logging
+import os
+import sys
+import usb.core
+from spr_tool.usb_driver import SPRRadio
+from spr_tool import validation
+import spr_tool.upload_ui as upload_ui
+
+# Initialize root logger
+logging.basicConfig(format="%(levelname)s: %(message)s")
+logger = logging.getLogger("spr_tool.cli")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the command-line argument parser."""
+    parser = argparse.ArgumentParser(
+        description="Harris SPR 7800S Radio USB Programming Tool CLI."
+    )
+    # Global flags preserved from Phase 1
+    parser.add_argument(
+        "--info",
+        action="store_true",
+        help="Connect to the radio, read its serial number and software version, and print them (default)."
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=3000,
+        help="Timeout in milliseconds for USB transactions (default: 3000)."
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable debug logging and show full tracebacks on exceptions."
+    )
+
+    # Subcommands
+    subparsers = parser.add_subparsers(dest="command")
+
+    upload_parser = subparsers.add_parser(
+        "upload",
+        help="Upload a .hcpa firmware file to the connected radio."
+    )
+    upload_parser.add_argument(
+        "--upload",
+        metavar="PATH",
+        help="Path to the .hcpa firmware file. If omitted, an interactive file browser is launched (requires a TTY)."
+    )
+
+    return parser
+
+
+def _handle_usb_error(e: Exception, debug: bool) -> int:
+    """Map common USB/runtime errors to user-friendly stderr messages. Returns exit code 1."""
+    if debug:
+        raise
+
+    err_msg = str(e)
+
+    if isinstance(e, RuntimeError) and "not found" in err_msg.lower():
+        print("ERROR: Radio not detected. Check USB cable and power.", file=sys.stderr)
+
+    elif isinstance(e, usb.core.USBError):
+        # Permission Denied (Errno 13)
+        if e.errno == 13:
+            print("ERROR: Permission denied opening USB device.", file=sys.stderr)
+            print(
+                "On Linux, ensure the udev rule is installed:\n"
+                "Create /etc/udev/rules.d/99-spr.rules with:\n"
+                '  SUBSYSTEM=="usb", ATTR{idVendor}=="19a5", ATTR{idProduct}=="0012", MODE="0666"\n'
+                "then run: sudo udevadm control --reload && sudo udevadm trigger",
+                file=sys.stderr
+            )
+        # Interface Busy (Errno 16)
+        elif e.errno == 16:
+            print(
+                "ERROR: Interface busy: cdc_acm may still be bound (Linux).\n"
+                "The tool attempts auto-detaching; if this persists, unload the cdc_acm module "
+                "or check Zadig configurations (Windows).",
+                file=sys.stderr
+            )
+        else:
+            print(f"ERROR: USB Connection failure: {e}", file=sys.stderr)
+
+    elif isinstance(e, usb.core.USBTimeoutError):
+        print(
+            "ERROR: Radio did not respond on EP 0x84 within timeout.\n"
+            "The CDC handshake may need the full repeated sequence (see RESEARCH note).",
+            file=sys.stderr
+        )
+
+    else:
+        # Fallback for all other runtime or connection issues
+        print(f"ERROR: {e}", file=sys.stderr)
+
+    return 1
+
+
+def _run_info(radio: SPRRadio, args: argparse.Namespace) -> int:
+    """Run the --info / default path: connect and print serial + version."""
+    try:
+        logger.debug("Connecting to target SPR radio...")
+        info = radio.connect()
+        print(f"Serial number: {info['serial_num']}")
+        print(f"Control software version: {info['control_software_version']}")
+        return 0
+
+    except Exception as e:
+        return _handle_usb_error(e, args.debug)
+    finally:
+        radio.close()
+
+
+def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
+    """Run the upload subcommand path.
+
+    Flow:
+      1. Resolve file path (--upload flag or interactive browser)
+      2. Validate via validate_hcpa_file()
+      3. Connect to radio to get serial
+      4. Confirm with the user
+      5. Upload with progress display
+      6. Print success or failure copy (verbatim UI-SPEC)
+    """
+    # ------------------------------------------------------------------
+    # Step 1: Resolve the file path
+    # ------------------------------------------------------------------
+    file_path = args.upload  # may be None if bare `upload` was used
+
+    if file_path is None:
+        # Interactive browser requires a TTY
+        if not sys.stdout.isatty():
+            print(
+                "ERROR: Interactive file browser requires a terminal. Re-run with --upload <path>.",
+                file=sys.stderr
+            )
+            return 1
+        # Launch questionary browser
+        selected = upload_ui.select_hcpa_file()
+        if selected is None:
+            print("Upload cancelled.")
+            return 0
+        file_path = selected
+
+    # ------------------------------------------------------------------
+    # Step 2: Validate the file before connecting to the radio
+    # ------------------------------------------------------------------
+    result = validation.validate_hcpa_file(file_path)
+    if not result.ok:
+        reason = result.reason
+        if reason == "not_hcpa":
+            print(f"ERROR: Not a .hcpa file: {file_path}", file=sys.stderr)
+        elif reason == "not_found":
+            print(f"ERROR: File not found: {file_path}", file=sys.stderr)
+        elif reason == "empty":
+            print(f"ERROR: File is empty: {file_path}", file=sys.stderr)
+        elif reason == "too_large":
+            print(f"ERROR: File is too large: {file_path}", file=sys.stderr)
+        else:
+            print(f"ERROR: File unreadable: {file_path}", file=sys.stderr)
+        return 1
+
+    if result.warning:
+        print(f"WARNING: {result.warning}", file=sys.stderr)
+
+    # ------------------------------------------------------------------
+    # Step 3: Connect to the radio to read the serial number
+    # ------------------------------------------------------------------
+    try:
+        info = radio.connect()
+    except Exception as e:
+        try:
+            radio.close()
+        except Exception:
+            pass
+        return _handle_usb_error(e, args.debug)
+
+    serial = info["serial_num"]
+
+    # ------------------------------------------------------------------
+    # Step 4: Confirmation prompt (default No, leading zeros preserved)
+    # ------------------------------------------------------------------
+    try:
+        confirmed = upload_ui.confirm_upload(serial)
+    except Exception:
+        radio.close()
+        raise
+
+    if not confirmed:
+        print("Upload cancelled.")
+        radio.close()
+        return 0
+
+    # ------------------------------------------------------------------
+    # Step 5: Upload with progress display
+    # ------------------------------------------------------------------
+    console = upload_ui.make_console()
+    filename = os.path.basename(file_path)
+    total = os.path.getsize(file_path)
+    state = upload_ui.ProgressState(sent=0, total=total)
+
+    try:
+        state = upload_ui.run_upload_with_progress(radio, file_path, serial, console)
+    except RuntimeError as e:
+        err_msg = str(e)
+        pct = state.pct
+        sent = state.sent
+        # Classify the error to choose the right UI-SPEC copy line
+        if "disconnected" in err_msg.lower() or "disconnect" in err_msg.lower():
+            print(
+                "ERROR: Radio disconnected during upload. Reconnect the USB cable and re-run.",
+                file=sys.stderr
+            )
+        elif "timeout" in err_msg.lower() or "stopped responding" in err_msg.lower():
+            print(
+                "ERROR: Radio stopped responding (timeout). Check the connection and re-run.",
+                file=sys.stderr
+            )
+        else:
+            print(
+                f"ERROR: Upload failed at {pct}% ({sent}/{total} bytes). "
+                "Radio firmware may be incomplete — do not power-cycle the radio; "
+                "reconnect and re-run the upload.",
+                file=sys.stderr
+            )
+        return 1
+    finally:
+        radio.close()
+
+    # ------------------------------------------------------------------
+    # Step 6: Success
+    # ------------------------------------------------------------------
+    print(f"Upload complete: {filename} ({total} bytes) → radio {serial}.")
+    return 0
+
+
+def main(argv=None) -> int:
+    """CLI entrypoint."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.debug:
+        logging.getLogger().setLevel(logging.DEBUG)
+        logger.setLevel(logging.DEBUG)
+    else:
+        logging.getLogger().setLevel(logging.INFO)
+        logger.setLevel(logging.INFO)
+
+    radio = SPRRadio(timeout_ms=args.timeout)
+
+    if args.command == "upload":
+        return _run_upload(radio, args)
+    else:
+        # Default / --info path (Phase 1 behavior preserved)
+        return _run_info(radio, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
