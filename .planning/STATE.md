@@ -1,13 +1,28 @@
+---
+gsd_state_version: 1.0
+milestone: v1.0
+milestone_name: milestone
+status: unknown
+last_updated: "2026-05-29T20:00:00Z"
+progress:
+  total_phases: 6
+  completed_phases: 1
+  total_plans: 9
+  completed_plans: 9
+---
+
 # Project State: SPR 7800S Radio Programming Tool
 
 ## Current Status
+
 - **Phase**: 02-file-upload-transfer
-- **Current Plan**: 02-03 complete (next: 02-04)
-- **Progress**: Phase 1 complete, Phase 2 plan 3/N complete
+- **Current Plan**: 02-04 complete (next: 02-05 or Phase 3)
+- **Progress**: Phase 1 complete, Phase 2 plan 4/N complete
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-05-29
 
 ## Key Decisions
+
 1. **Protocol Approach**: Implement based on PCAP reverse-engineering, not from Harris documentation (since assumed unavailable)
 2. **TUI Framework**: ~~textual~~ → **`questionary` + `rich`** (superseded by D-08 in Phase 2 UI-SPEC; textual dropped)
 3. **Offline-first**: No cloud/network requirements for MVP
@@ -17,8 +32,12 @@
 7. **is_succeeded_response dual-check (02-02)**: Checks both `b"Succeeded"` and `b'code="0"'` for robustness
 8. **ValidationResult caller-owns-error pattern (02-03)**: validate_hcpa_file returns dataclass, never raises; CLI owns ERROR: copy and exit codes per UI-SPEC
 9. **DRIFT_LOWER_RATIO/DRIFT_UPPER_RATIO float constants (02-03)**: Integer DRIFT_FACTOR=4 too coarse (146 KB lower bound misses 300 KB drift case); replaced with 0.60/2.00 ratios
+10. **is_compound_ack as module-level function (02-04)**: Not an instance method — matches test import pattern, enables direct byte-level testing without SPRRadio instance
+11. **_check_eof_response as instance method (02-04)**: Independently testable D-06 gate without running full send_file() sequence
+12. **eof_timeout = max(self.timeout_ms, 10000) (02-04)**: Pitfall 5 mitigation — radio takes ~1.45s post-EOF; 10s minimum budget for EOF Succeeded and terminal ack reads
 
 ## Critical Path
+
 1. Phase 1 (USB Protocol) - **COMPLETE**
 2. Phase 2 (File Upload) - **IN PROGRESS** (plan 02-01 scaffold done)
 3. Phase 3 (Verification) - depends on Phase 1 & 2
@@ -35,6 +54,7 @@
 | Multi-segment protocol for 587 KB .hcpa file | Upload stalls mid-file | Medium | Wave 0 task: analyze .hcpa binary; test Option A first |
 
 ## Assumptions
+
 1. .hcpa files are already created by users (tool doesn't create them)
 2. USB cable/connection is pre-established when tool starts
 3. Radio is in a mode that accepts programming (user responsibility)
@@ -42,9 +62,11 @@
 5. Linux pyserial/libusb access sufficient (no custom kernel drivers needed)
 
 ## Technical Debt Tracked
+
 - *None yet* (MVP focused on MVP scope)
 
 ## Test Artifacts
+
 - `spr_prog_capture.json` - Packet capture from real programming session (1732 packets, ~1.5 MB programmed)
 - `tests/fixtures.py` - Byte-exact upload frame constants from frames 1085-1145
 - Protocol analysis documented in PROJECT.md
@@ -56,12 +78,16 @@
 | 02 | 01 | 226 | 3/3 | 7 |
 | 02 | 02 | 210 | 1/1 | 1 |
 | 02 | 03 | 90  | 1/1 | 2 |
+| 02 | 04 | 480 | 1/1 | 2 |
 
 ## Session Info
-- **Stopped at**: Completed 02-03-PLAN.md (pre-upload file validation — RED->GREEN)
-- **Last session**: 2026-05-29T15:15:44Z
+
+- **Stopped at**: Completed 02-04-PLAN.md (send_file() upload driver — RED->GREEN, 10 tests green)
+- **Last session**: 2026-05-29T20:00:00Z
 
 ## Next Steps
+
 1. ~~Execute 02-02 (protocol upload builders — Wave 1)~~ DONE
 2. ~~Execute 02-03 (pre-upload file validation — Wave 2: F2-d/e/f GREEN)~~ DONE
-3. Execute 02-04 (CLI upload path — Wave 3: turn F2-a/b/c GREEN)
+3. ~~Execute 02-04 (send_file() upload driver — Wave 2: F3 GREEN)~~ DONE
+4. Execute next Phase 2 plan (CLI upload path — turn F2-a/b/c GREEN)

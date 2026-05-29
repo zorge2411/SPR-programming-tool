@@ -63,7 +63,7 @@ Plans:
 - [x] 02-01-PLAN.md — Test scaffold: deps (questionary/rich), capture-byte fixtures, RED stubs (Wave 0)
 - [x] 02-02-PLAN.md — Pure protocol: upload constants + frame builders + Succeeded detector (Wave 1, TDD)
 - [x] 02-03-PLAN.md — Pre-upload file validation (D-02 minimal + D-03 size sanity) (Wave 1, TDD)
-- [ ] 02-04-PLAN.md — SPRRadio.send_file(): 10-step upload, stop-and-wait chunking, fail-fast (Wave 2, TDD)
+- [x] 02-04-PLAN.md — SPRRadio.send_file(): 10-step upload, stop-and-wait chunking, fail-fast (Wave 2, TDD)
 - [ ] 02-05-PLAN.md — CLI upload subcommand + --upload flag, questionary browser, rich progress, hardware checkpoint (Wave 3)
 
 ---
