@@ -1,7 +1,7 @@
 # Project State: SPR 7800S Radio Programming Tool
 
 ## Current Status
-- **Phase**: Initialization (Questioning/Requirements complete)
+- **Phase**: Codebase Mapping Complete (Ready for Phase 1 Plan Execution)
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-05-29
 
@@ -41,7 +41,7 @@
 - Protocol analysis documented in PROJECT.md
 
 ## Next Steps
-1. Review REQUIREMENTS.md and ROADMAP.md (approval gate)
-2. Initialize Phase 1 planning
-3. Prototype USB device discovery
-4. Test with real radio
+1. Execute `/plan` to review and approve Phase 1 plans (01-01-PLAN.md through 01-04-PLAN.md).
+2. Scaffold project directory (`spr_tool/`) and configure `requirements.txt` with PyUSB and libusb-package.
+3. Configure `pytest` and set up offline test fixtures using mock packet data.
+4. Execute Wave 1 through Wave 3 implementation tasks for Phase 1.
