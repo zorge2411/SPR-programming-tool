@@ -1,0 +1,347 @@
+"""
+SPR 7800S USB Communication Driver.
+Contains the SPRRadio class which manages device discovery, claiming interfaces,
+performing the CDC line coding handshake, and querying status/reading serial.
+"""
+
+import logging
+import os
+import struct
+import warnings
+import usb.core
+import usb.util
+from spr_tool import protocol
+
+# Setup simple logger
+logger = logging.getLogger("spr_tool.usb_driver")
+
+# CDC Class Requests
+SET_LINE_CODING = 0x20
+SET_CONTROL_LINE_STATE = 0x22
+CDC_OUT_REQTYPE = 0x21  # host->device, class, interface
+
+# 115200 baud, 1 stop bit, no parity, 8 data bits (LE: 00 c2 01 00 00 00 08)
+LINE_CODING_115200_8N1 = struct.pack("<IBBB", 115200, 0, 0, 8)
+RTS_ON = 0x0002
+RTS_OFF = 0x0000
+
+
+def is_compound_ack(raw: bytes) -> bool:
+    """
+    Return True if the chunk ACK response is a compound (end-of-segment) ACK.
+
+    A compound ACK is > 12 bytes: the standard 12-byte plain ACK followed by an
+    appended Succeeded XML payload signalling end-of-segment (Pitfall 2).
+    A plain ACK is exactly 12 bytes.
+    """
+    return len(raw) > 12
+
+
+class SPRRadio:
+    """Manages raw USB CDC communication and protocol interaction with the SPR 7800S."""
+    
+    def __init__(self, timeout_ms: int = 3000):
+        self.timeout_ms = timeout_ms
+        self.dev = None
+
+    def find_radio(self) -> usb.core.Device:
+        """
+        Scans all USB controllers for the target radio.
+        
+        Returns the first matching device, issuing warnings if multiple matching
+        devices are found. Raises RuntimeError if zero devices are found.
+        """
+        devices = list(usb.core.find(idVendor=protocol.VENDOR_ID, idProduct=protocol.PRODUCT_ID, find_all=True))
+        if not devices:
+            raise RuntimeError(
+                f"Radio not found (VID=0x{protocol.VENDOR_ID:04x} PID=0x{protocol.PRODUCT_ID:04x}). "
+                "Check USB cable / connection."
+            )
+        
+        if len(devices) > 1:
+            msg = f"Multiple radios found ({len(devices)}); connecting to first."
+            warnings.warn(msg, UserWarning)
+            logger.warning(msg)
+            
+        return devices[0]
+
+    def setup_device(self, dev: usb.core.Device) -> None:
+        """
+        Performs kernel driver detachment and claims CDC interfaces 2 & 3.
+        
+        On Windows, detaching is a silent no-op.
+        """
+        try:
+            # Set the active configuration (idempotent call)
+            dev.set_configuration()
+        except usb.core.USBError as e:
+            raise RuntimeError(f"Failed to set configuration on USB device: {e}") from e
+            
+        for iface in (protocol.PROGRAMMING_CTRL_IFACE, protocol.PROGRAMMING_DATA_IFACE):
+            try:
+                active = dev.is_kernel_driver_active(iface)
+            except NotImplementedError:
+                # Windows backend does not implement this, treated as inactive
+                active = False
+            except usb.core.USBError as e:
+                raise RuntimeError(f"Failed to check kernel driver status on interface {iface}: {e}") from e
+                
+            if active:
+                try:
+                    dev.detach_kernel_driver(iface)
+                except usb.core.USBError as e:
+                    busy_hint = " ([Errno 16] Resource busy)" if e.errno == 16 else ""
+                    raise RuntimeError(
+                        f"Failed to detach kernel driver from interface {iface}{busy_hint}: {e}"
+                    ) from e
+            
+            try:
+                usb.util.claim_interface(dev, iface)
+            except usb.core.USBError as e:
+                busy_hint = " ([Errno 16] Resource busy)" if e.errno == 16 else ""
+                raise RuntimeError(
+                    f"Failed to claim interface {iface}{busy_hint}: {e}"
+                ) from e
+
+    def cdc_handshake(self, dev: usb.core.Device) -> None:
+        """
+        Issues line coding control transfers on interface 2 (CDC Comm).
+        
+        Uses the minimal viable sequence of SET_LINE_CODING and RTS=1 activation.
+        """
+        try:
+            # Set line coding: 115200 8N1
+            dev.ctrl_transfer(
+                CDC_OUT_REQTYPE,
+                SET_LINE_CODING,
+                0,
+                protocol.PROGRAMMING_CTRL_IFACE,
+                LINE_CODING_115200_8N1,
+                timeout=self.timeout_ms
+            )
+            # Set control line state: RTS=1, DTR=0
+            dev.ctrl_transfer(
+                CDC_OUT_REQTYPE,
+                SET_CONTROL_LINE_STATE,
+                RTS_ON,
+                protocol.PROGRAMMING_CTRL_IFACE,
+                None,
+                timeout=self.timeout_ms
+            )
+        except usb.core.USBError as e:
+            raise RuntimeError(
+                f"CDC handshake failed (SET_LINE_CODING/SET_CONTROL_LINE_STATE on iface 2): {e}"
+            ) from e
+
+    def read_device_info(self, dev: usb.core.Device, timeout_ms: int = 5000) -> dict:
+        """
+        Executes Auth and Status transaction queries, then parses the status doc.
+        
+        Reads up to 8 times from EP 0x84 to buffer response packets, parsing
+        for the correct serial number.
+        """
+        auth_frame = protocol.build_auth_frame()
+        status_frame = protocol.build_status_frame()
+        
+        try:
+            # Send Auth Login
+            written = dev.write(protocol.EP_SPR_OUT, auth_frame, timeout=timeout_ms)
+            if written != len(auth_frame):
+                raise RuntimeError(f"Auth frame write failed: wrote {written}/{len(auth_frame)} bytes on EP 0x04")
+                
+            # Send Status Request
+            written = dev.write(protocol.EP_SPR_OUT, status_frame, timeout=timeout_ms)
+            if written != len(status_frame):
+                raise RuntimeError(f"Status frame write failed: wrote {written}/{len(status_frame)} bytes on EP 0x04")
+        except usb.core.USBError as e:
+            raise RuntimeError(f"USB write error on EP 0x04 during device query: {e}") from e
+            
+        buf = b""
+        max_reads = 8
+        docs = []
+        
+        for read_idx in range(max_reads):
+            try:
+                raw = dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout_ms)
+                buf += bytes(raw)
+            except usb.core.USBTimeoutError as e:
+                # If we've already buffered some data, attempt a final parse. Else fail.
+                if buf:
+                    break
+                raise RuntimeError(
+                    f"Radio did not respond on EP 0x84 within timeout during status read: {e}"
+                ) from e
+            except usb.core.USBError as e:
+                raise RuntimeError(f"USB read error on EP 0x84 during status read: {e}") from e
+                
+            docs = protocol.extract_xml_documents(buf)
+            for doc in docs:
+                try:
+                    info = protocol.parse_status(doc)
+                    return info
+                except ValueError:
+                    # Ignore partial/unrecognized XML documents in the buffer
+                    pass
+                    
+        # If the loop finished and we still don't have a valid serial number
+        docs_summary = [d[:80] + "..." if len(d) > 80 else d for d in docs]
+        raise RuntimeError(
+            f"Failed to find valid serial number in SPR status responses (EP 0x84). "
+            f"Documents seen: {docs_summary}"
+        )
+
+    def connect(self) -> dict:
+        """
+        Orchestrates the complete connection handshake sequence.
+        
+        Discovers device, detaches drivers, claims interfaces, performs cdc handshake,
+        and reads serial/version info. Endpoint handles are retained on self.dev.
+        """
+        self.dev = self.find_radio()
+        try:
+            self.setup_device(self.dev)
+            self.cdc_handshake(self.dev)
+            info = self.read_device_info(self.dev)
+            return info
+        except Exception:
+            self.close()
+            raise
+
+    # ------------------------------------------------------------------
+    # Low-level EP 0x04/0x84 helpers (shared by read_device_info and send_file)
+    # ------------------------------------------------------------------
+
+    def _ep_write(self, frame: bytes, step: str, timeout: int) -> None:
+        """Write a frame to EP 0x04, raising RuntimeError on short write."""
+        written = self.dev.write(protocol.EP_SPR_OUT, frame, timeout=timeout)
+        if written != len(frame):
+            raise RuntimeError(f"{step}: wrote {written}/{len(frame)} bytes on EP 0x04")
+
+    def _ep_read(self, step: str, timeout: int) -> bytes:
+        """Read from EP 0x84, wrapping USB exceptions as RuntimeError."""
+        try:
+            return bytes(self.dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout))
+        except usb.core.USBTimeoutError as e:
+            raise RuntimeError(f"{step}: radio stopped responding (timeout) on EP 0x84") from e
+        except usb.core.USBError as e:
+            raise RuntimeError(f"{step}: USB error on EP 0x84: {e}") from e
+
+    # ------------------------------------------------------------------
+    # Upload: EOF response validation helper (testable independently)
+    # ------------------------------------------------------------------
+
+    def _check_eof_response(self, raw: bytes) -> None:
+        """
+        Validate the post-EOF Succeeded response from EP 0x84.
+
+        Raises RuntimeError if the response does not contain the Succeeded XML
+        (D-06: missing EOF ack is a failure, not a warning).
+        """
+        if not protocol.is_succeeded_response(raw):
+            raise RuntimeError(
+                "Upload failed: radio did not confirm Succeeded after EOF (D-06)"
+            )
+
+    # ------------------------------------------------------------------
+    # Main upload method: 10-step byte-confirmed sequence (D-04/D-05/D-06/D-09)
+    # ------------------------------------------------------------------
+
+    def send_file(self, file_path: str, on_progress=None) -> None:
+        """
+        Execute the complete 10-step upload sequence for the .hcpa file.
+
+        Reuses the already-open EP 0x04/0x84 on self.dev (D-09 — no re-open).
+        Calls on_progress(sent_bytes, total_bytes) after each acknowledged chunk.
+        Raises RuntimeError with byte offset / percentage on any failure (D-01/D-06).
+
+        Steps (byte-confirmed from spr_prog_capture.json frames 1077-1145):
+          1-2. Re-run AUTH + STATUS (upload session repeats these — Pitfall 4)
+          3.   UPLOAD_CMD (0x0016) + read role response
+          4.   CTRL_PRE (0x0000, 4-byte payload) — write only, no read
+          5.   CTRL_RESPONSE (0x0001, Succeeded XML) — write only, no read
+          6.   Stream file data as 0x0010 chunks (stop-and-wait per-chunk ACK)
+          7.   EOF frame (0x0027); read and require Succeeded response
+          8.   EOF-ACK frame (0x0026, channel 02 00 00 02); read terminal 8-byte response
+        """
+        if self.dev is None:
+            raise RuntimeError("send_file called before connect(): no open device")
+
+        total = os.path.getsize(file_path)
+        # Post-EOF reads allow extra time: radio takes ~1.45 s (Pitfall 5)
+        eof_timeout = max(self.timeout_ms, 10000)
+
+        # Step 1: AUTH (upload session repeats auth — Pitfall 4)
+        self._ep_write(protocol.build_auth_frame(), "AUTH (upload session)", self.timeout_ms)
+        self._ep_read("AUTH response", self.timeout_ms)
+
+        # Step 2: STATUS
+        self._ep_write(protocol.build_status_frame(), "STATUS (upload session)", self.timeout_ms)
+        self._ep_read("STATUS response", self.timeout_ms)
+
+        # Step 3: UPLOAD_CMD + role response
+        self._ep_write(protocol.build_upload_cmd_frame(), "UPLOAD_CMD", self.timeout_ms)
+        self._ep_read("UPLOAD_CMD role response", self.timeout_ms)
+
+        # Step 4: CTRL_PRE handshake — write only
+        self._ep_write(protocol.build_ctrl_pre_frame(), "CTRL_PRE", self.timeout_ms)
+
+        # Step 5: CTRL_RESPONSE (host sends Succeeded XML as data-transfer gate) — write only
+        self._ep_write(protocol.build_ctrl_response_frame(), "CTRL_RESPONSE", self.timeout_ms)
+
+        # Step 6: Stream file data (stop-and-wait, per-chunk ACK)
+        with open(file_path, "rb") as f:
+            seq = 1
+            sent = 0
+            for chunk in iter(lambda: f.read(protocol.CHUNK_DATA_SIZE), b""):
+                frame = protocol.build_data_chunk_frame(seq, chunk, protocol.MSG_DATA_CHUNK)
+                self._ep_write(
+                    frame,
+                    f"DATA_CHUNK seq={seq} offset={sent}",
+                    self.timeout_ms,
+                )
+                raw = self._ep_read(
+                    f"DATA_CHUNK ACK seq={seq} offset={sent}",
+                    self.timeout_ms,
+                )
+                if len(raw) < 12:
+                    pct = int(sent / total * 100) if total else 0
+                    raise RuntimeError(
+                        f"Short chunk ACK ({len(raw)} B) seq={seq} "
+                        f"at {pct}% ({sent}/{total})"
+                    )
+                ack_type = struct.unpack_from("<H", raw, 8)[0]
+                ack_seq = struct.unpack_from("<H", raw, 10)[0]
+                # len(raw) > 12 => compound (end-of-segment) ACK — accepted, not an error
+                if ack_type != protocol.MSG_DATA_CHUNK or ack_seq != seq:
+                    pct = int(sent / total * 100) if total else 0
+                    raise RuntimeError(
+                        f"ACK mismatch at {pct}% ({sent}/{total}): expected "
+                        f"type=0x{protocol.MSG_DATA_CHUNK:04x} seq={seq}, "
+                        f"got type=0x{ack_type:04x} seq={ack_seq}"
+                    )
+                sent += len(chunk)
+                if on_progress:
+                    on_progress(sent, total)
+                seq += 1
+
+        # Step 7: EOF + require Succeeded response (D-06)
+        self._ep_write(protocol.build_eof_frame(), "EOF", self.timeout_ms)
+        eof_resp = self._ep_read("EOF Succeeded", eof_timeout)
+        self._check_eof_response(eof_resp)
+
+        # Step 8: EOF-ACK (channel 02 00 00 02 — Pitfall 1) + terminal 8-byte response
+        self._ep_write(protocol.build_eof_ack_frame(), "EOF_ACK", self.timeout_ms)
+        final = self._ep_read("terminal acknowledgment", eof_timeout)
+        if len(final) < 8:
+            raise RuntimeError(
+                f"Upload failed: short/no terminal ack ({len(final)} B) (D-06)"
+            )
+
+    def close(self) -> None:
+        """Releases claimed interfaces and disposes of USB resources cleanly."""
+        if self.dev is not None:
+            try:
+                usb.util.dispose_resources(self.dev)
+            except Exception as e:
+                logger.warning(f"Error during USB resource disposal: {e}")
+            self.dev = None

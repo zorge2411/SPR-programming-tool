@@ -1,8 +1,12 @@
+import io
+import os
 import pytest
+import struct
+import tempfile
 import unittest.mock
 import warnings
 import usb.core
-from spr_tool.usb_driver import SPRRadio
+from spr_tool.usb_driver import SPRRadio, is_compound_ack
 from spr_tool import protocol
 
 def test_find_radio_not_found(monkeypatch):
@@ -107,48 +111,68 @@ def test_read_device_info_no_serial(mock_radio):
 # These tests are intentionally failing until Wave 2 implements the upload driver.
 # ---------------------------------------------------------------------------
 
-from tests.fixtures import FRAME_COMPOUND_ACK, FRAME_1095_PLAIN_ACK, SUCCEEDED_XML
+from tests.fixtures import (
+    FRAME_COMPOUND_ACK,
+    FRAME_1095_PLAIN_ACK,
+    FRAME_1136_SUCCEEDED,
+    FRAME_1145_FINAL,
+    SUCCEEDED_XML,
+)
+
+
+# ---------------------------------------------------------------------------
+# Helper: minimal dummy frame to return for reads that don't need real content
+# ---------------------------------------------------------------------------
+_DUMMY_RESPONSE = bytes.fromhex("0000000000020300") + b"\x00" * 8  # 16 bytes, no meaningful payload
 
 
 def _build_wrong_seq_ack():
     """Return a 12-byte chunk ACK with ack_type=0x0010 but wrong ack_seq=99."""
-    import struct
     # Format: 00 00 04 00 00 02 03 00 <ack_type LE> <ack_seq LE>
     return bytes.fromhex("000004000002030010000000") + struct.pack("<H", 99)
 
 
-def test_ack_mismatch_raises(mock_radio):
+def test_ack_mismatch_raises(mock_radio, tmp_path):
     """F3-h: ACK with wrong ack_seq raises RuntimeError mentioning 'ACK'."""
-    # Seed the mock to return a mismatched-seq ACK on the first chunk read
-    wrong_seq_ack = bytes.fromhex("00000400000203001000") + b"\x63\x00"  # seq=99
+    # Create a minimal non-empty file so the chunk loop fires exactly once
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    wrong_seq_ack = bytes.fromhex("00000400000203001000") + b"\x63\x00"  # ack_seq=99
+
     mock_radio._read_queue.clear()
-    # Seed enough responses for auth+status+upload_cmd+ctrl_pre+ctrl_response+first_chunk_ack
+    # Seed: auth_resp, status_resp, upload_cmd_resp, then wrong ACK for first chunk
     mock_radio._read_queue.extend([
-        wrong_seq_ack,  # will be consumed when driver reads first chunk ACK
+        _DUMMY_RESPONSE,   # auth response (step 1 read)
+        _DUMMY_RESPONSE,   # status response (step 2 read)
+        _DUMMY_RESPONSE,   # upload_cmd role response (step 3 read)
+        wrong_seq_ack,     # first chunk ACK — mismatched seq triggers RuntimeError
     ])
 
     radio = SPRRadio()
-    radio.dev = mock_radio  # inject mock device directly
+    radio.dev = mock_radio
 
     with pytest.raises(RuntimeError) as exc:
-        radio.send_file.__wrapped__(radio, "dummy.hcpa") if hasattr(radio.send_file, "__wrapped__") else radio.send_file("dummy.hcpa")
+        radio.send_file(str(dummy_file))
     assert "ACK" in str(exc.value)
 
 
-def test_chunk_timeout_raises(mock_radio):
-    """F3-i: USBTimeoutError on chunk ACK read raises RuntimeError mentioning byte offset or seq."""
+def test_chunk_timeout_raises(mock_radio, tmp_path):
+    """F3-i: USBTimeoutError on chunk ACK read raises RuntimeError."""
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
     mock_radio._read_queue.clear()
-    # Empty queue → mock_read raises USBTimeoutError when driver calls dev.read
+    # Empty queue → mock_read raises USBTimeoutError on the first _ep_read call
     radio = SPRRadio()
     radio.dev = mock_radio
 
     with pytest.raises(RuntimeError):
-        radio.send_file("dummy.hcpa")
+        radio.send_file(str(dummy_file))
 
 
 def test_compound_ack_detection():
     """F3-j: A response longer than 12 bytes is detected as an end-of-segment compound ACK."""
-    from spr_tool.usb_driver import is_compound_ack
     assert is_compound_ack(FRAME_COMPOUND_ACK) is True
     assert is_compound_ack(FRAME_1095_PLAIN_ACK) is False
 
@@ -156,11 +180,66 @@ def test_compound_ack_detection():
 def test_missing_eof_succeeded_raises(mock_radio):
     """F3-l: D-06 — if post-EOF read does not contain Succeeded XML, raise RuntimeError."""
     non_succeeded = bytes.fromhex("0000000000020300") + b"\x00" * 8  # no Succeeded
-    mock_radio._read_queue.clear()
-    mock_radio._read_queue.extend([non_succeeded])
 
     radio = SPRRadio()
     radio.dev = mock_radio
 
     with pytest.raises(RuntimeError):
         radio._check_eof_response(non_succeeded)
+
+
+def test_send_file_happy_path(mock_radio, tmp_path):
+    """
+    F3-m (offline): Full send_file() happy path with mock radio.
+
+    Seeds the read queue with:
+      - auth response
+      - status response
+      - upload_cmd role response
+      - one plain 12-byte ACK per data chunk
+      - post-EOF Succeeded response (FRAME_1136_SUCCEEDED)
+      - terminal 8-byte response (FRAME_1145_FINAL)
+    Asserts send_file() returns None and on_progress is called once per chunk.
+    """
+    # Create a file with exactly 2 full chunks of data
+    file_data = b"\xAB" * (protocol.CHUNK_DATA_SIZE * 2)
+    dummy_file = tmp_path / "firmware.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    # Build a valid plain ACK for seq=1 and seq=2
+    def _plain_ack(seq: int) -> bytes:
+        # 12-byte ACK: status(2) + payload_len(2) + routing(4) + ack_type(2) + ack_seq(2)
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response (step 1)
+        _DUMMY_RESPONSE,          # status response (step 2)
+        _DUMMY_RESPONSE,          # upload_cmd role response (step 3)
+        _plain_ack(1),            # ACK for chunk 1
+        _plain_ack(2),            # ACK for chunk 2
+        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded (step 7)
+        FRAME_1145_FINAL,         # terminal ack (step 8)
+    ])
+
+    progress_calls = []
+    def on_progress(sent, total):
+        progress_calls.append((sent, total))
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file), on_progress=on_progress)
+
+    assert result is None
+    # on_progress called once per chunk
+    assert len(progress_calls) == 2
+    # First call: one chunk's worth sent
+    assert progress_calls[0] == (protocol.CHUNK_DATA_SIZE, len(file_data))
+    # Second call: both chunks sent (= total file size)
+    assert progress_calls[1] == (len(file_data), len(file_data))
