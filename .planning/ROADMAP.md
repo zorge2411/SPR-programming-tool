@@ -1,0 +1,154 @@
+# SPR 7800S Programming Tool - Roadmap
+
+## Milestone 1: MVP (Phase 1-4)
+
+### Phase 1: USB Protocol Implementation
+**Goal**: Connect to the SPR 7800S over USB (pyusb/libusb), complete the CDC + SPR handshake, and read/display the unit serial number and control software version. Foundation for all later phases.
+
+**Requirements Covered**: F1, F3 (partial)
+
+**Deliverables**:
+- USB device discovery by VID 0x19a5 / PID 0x0012 (pyusb), zero/one/many handling
+- Detach cdc_acm (Linux) and claim interfaces 2 and 3; open bulk EP 0x04 (OUT) / 0x84 (IN)
+- CDC line-control handshake (SET_LINE_CODING 115200-8N1 + SET_CONTROL_LINE_STATE) on interface 2
+- SPR framed-XML auth + status queries; parse serial_num (e.g. "046932", leading zero preserved) and control_software_version from the EP 0x84 response
+- Standalone USB driver module + thin CLI harness (no TUI); fail-fast diagnostics, no retry logic
+
+**Risks**:
+- CDC handshake repetition count may differ from the capture (RNDIS driver was active) → start minimal, expand on hardware
+- USB timing/delays → timeouts may need tuning with the real radio
+- Linux cdc_acm detach / Windows WinUSB (Zadig) driver setup required before enumeration
+
+**Acceptance**:
+- Tool connects to radio, reads the serial number, displays it (plus software version)
+- Auth/status commands sent and EP 0x84 read without hanging
+- Bulk endpoints (0x04/0x84) accessible and retained for Phase 2
+
+**Plans:** 4 plans
+Plans:
+- [ ] 01-01-PLAN.md — Project scaffold, deps (pyusb/libusb-package/pytest), pytest config, PCAP-derived test fixtures (Wave 0)
+- [ ] 01-02-PLAN.md — Pure protocol layer: constants, frame packing, inbound XML extraction, serial/version parse (Wave 1, TDD)
+- [ ] 01-03-PLAN.md — SPRRadio driver: find/detach+claim ifaces 2/3/CDC handshake/auth+status/read serial (Wave 2)
+- [ ] 01-04-PLAN.md — Thin CLI harness (--info) + hardware-gated manual smoke test (Wave 3)
+
+---
+
+### Phase 2: File Upload & Transfer
+**Goal**: Send .hcpa file through USB protocol
+
+**Requirements Covered**: F2, F3 (full)
+
+**Deliverables**:
+- File browser TUI (select .hcpa from filesystem)
+- Chunked file upload via endpoint 0x02
+- Progress tracking (bytes/percentage)
+- Handle command sequence before/after upload
+- Timeout and error handling during transfer
+
+**Dependencies**: Phase 1 complete
+
+**Risks**:
+- File chunk size optimization → may need experimentation
+- Endpoint 0x81/0x80 ACK sequence → timing-sensitive
+- Large file handling → memory usage
+
+**Acceptance**:
+- User can select .hcpa file in TUI
+- File uploads without errors
+- Progress bar updates smoothly
+- Upload completes in reasonable time
+
+---
+
+### Phase 3: Status & Verification
+**Goal**: Confirm upload succeeded and radio accepted it
+
+**Requirements Covered**: F4
+
+**Deliverables**:
+- Readback from endpoint 0x82 (large data blocks)
+- Parse/validate readback data
+- CRC or checksum verification
+- Status reporting (success/failure)
+- Error detection (timeout, corruption, mismatch)
+
+**Dependencies**: Phase 1, Phase 2
+
+**Risks**:
+- Readback data format unknown → may need reverse-engineering
+- Verification algorithm → depends on file format
+- Timeout tuning → hardware-dependent
+
+**Acceptance**:
+- Tool reads back data from radio
+- Successfully validates upload
+- Clear pass/fail status shown to user
+
+---
+
+### Phase 4: Logging & Polish
+**Goal**: Audit trail + production readiness
+
+**Requirements Covered**: F5, NF1, NF2
+
+**Deliverables**:
+- Upload history logging (JSON/CSV)
+- Graceful error messages in TUI
+- Recovery from disconnection
+- Confirmation dialogs for critical actions
+- Code cleanup and documentation
+
+**Dependencies**: Phases 1-3
+
+**Risks**:
+- None major
+
+**Acceptance**:
+- Serial number logged with every upload
+- History viewable in tool
+- User can close/reopen tool without data loss
+- Errors are clear and actionable
+
+---
+
+## Milestone 2: Hardening & Ops (Phase 5-6)
+*Future - after MVP validation*
+
+### Phase 5: Testing & Documentation
+- Unit tests for protocol handling
+- Integration tests with hardware
+- User documentation
+- Troubleshooting guide
+
+### Phase 6: Operations & Monitoring
+- Multiple radio support
+- Better logging/alerting
+- Performance optimization
+- Windows support
+
+---
+
+## Success Metrics
+- MVP shipped in <4 weeks
+- First successful radio programming via tool
+- Zero data loss or corruption in 10+ test runs
+- Team can self-serve programming without support
+
+---
+
+## Timeline Estimate
+
+| Phase | Duration | Start | End |
+|-------|----------|-------|-----|
+| Phase 1 (USB) | 1 week | ASAP | ASAP+7d |
+| Phase 2 (Upload) | 1 week | +7d | +14d |
+| Phase 3 (Verify) | 1 week | +14d | +21d |
+| Phase 4 (Polish) | 1 week | +21d | +28d |
+| **MVP Complete** | - | - | ASAP+28d |
+| Phase 5-6 | TBD | After MVP | - |
+
+---
+
+## Go/No-Go Criteria
+**Go to Phase 2**: Phase 1 deliverables met + real radio successfully connects
+**Go to MVP Ship**: Phase 4 complete + 5+ successful test uploads with verification

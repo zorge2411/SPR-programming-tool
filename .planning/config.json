@@ -1,0 +1,36 @@
+{
+  "projectName": "SPR 7800S Radio Programming Tool",
+  "workflowMode": "gsd",
+  "phaseGates": "strict",
+  "researchRequired": false,
+  "targetAudience": "team",
+  "timeline": "asap",
+  "teamSize": 1,
+  "techStack": [
+    "python3",
+    "textual",
+    "pyserial"
+  ],
+  "platforms": [
+    "linux"
+  ],
+  "planning": {
+    "questioning": "complete",
+    "research": "skipped",
+    "requirementsReview": "pending",
+    "roadmapReview": "pending"
+  },
+  "execution": {
+    "parallelPhases": false,
+    "commitPerPhase": true,
+    "testingStrategy": "hardware-integration",
+    "deploymentModel": "direct"
+  },
+  "communication": {
+    "standup": "daily",
+    "blockerEscalation": true
+  },
+  "workflow": {
+    "_auto_chain_active": false
+  }
+}
