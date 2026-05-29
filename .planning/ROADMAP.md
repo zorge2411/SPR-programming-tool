@@ -39,24 +39,32 @@ Plans:
 **Requirements Covered**: F2, F3 (full)
 
 **Deliverables**:
-- File browser TUI (select .hcpa from filesystem)
-- Chunked file upload via endpoint 0x02
-- Progress tracking (bytes/percentage)
-- Handle command sequence before/after upload
-- Timeout and error handling during transfer
+- File selection: questionary browser (`spr-tool upload`) + `--upload <path>` flag (.hcpa filter)
+- Chunked file upload via bulk endpoint 0x04 (NOTE: ROADMAP's earlier "0x02" was RNDIS — corrected to 0x04 per Phase 1 D-11)
+- Progress tracking (bytes/percentage): rich bar on TTY, plain incremental lines on non-TTY
+- 10-step upload sequence: re-auth/status, upload-cmd, ctrl gate, stop-and-wait chunk stream, EOF + EOF-ACK handshake
+- Fail-fast timeout and error handling during transfer (no retry/resume — D-01)
 
 **Dependencies**: Phase 1 complete
 
 **Risks**:
-- File chunk size optimization → may need experimentation
-- Endpoint 0x81/0x80 ACK sequence → timing-sensitive
-- Large file handling → memory usage
+- Multi-segment protocol (0x0011/0x0015) for the 587 KB file unconfirmed → hardware-tested integration step
+- Per-chunk ACK timing-sensitive → timeout tuning on real radio
+- Large file handling → streamed from disk in 4086-byte chunks (no full-file buffering)
 
 **Acceptance**:
-- User can select .hcpa file in TUI
-- File uploads without errors
-- Progress bar updates smoothly
-- Upload completes in reasonable time
+- User can select .hcpa file (browser or flag)
+- File uploads on EP 0x04 with per-chunk ACK; radio sends terminal acknowledgment
+- Progress bar updates smoothly (or plain lines when redirected)
+- Success = all bytes sent AND radio EOF/accept ack received (D-05)
+
+**Plans:** 5 plans
+Plans:
+- [ ] 02-01-PLAN.md — Test scaffold: deps (questionary/rich), capture-byte fixtures, RED stubs (Wave 0)
+- [ ] 02-02-PLAN.md — Pure protocol: upload constants + frame builders + Succeeded detector (Wave 1, TDD)
+- [ ] 02-03-PLAN.md — Pre-upload file validation (D-02 minimal + D-03 size sanity) (Wave 1, TDD)
+- [ ] 02-04-PLAN.md — SPRRadio.send_file(): 10-step upload, stop-and-wait chunking, fail-fast (Wave 2, TDD)
+- [ ] 02-05-PLAN.md — CLI upload subcommand + --upload flag, questionary browser, rich progress, hardware checkpoint (Wave 3)
 
 ---
 
