@@ -16,8 +16,8 @@ progress:
 ## Current Status
 
 - **Phase**: 02-file-upload-transfer
-- **Current Plan**: 02-04 complete (next: 02-05 or Phase 3)
-- **Progress**: Phase 1 complete, Phase 2 plan 4/N complete
+- **Current Plan**: 02-05 tasks 1-2 complete; paused at Task 3 (hardware checkpoint)
+- **Progress**: Phase 1 complete, Phase 2 plans 1-4 complete + plan 5 paused at hardware checkpoint
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-05-29
 
@@ -35,6 +35,9 @@ progress:
 10. **is_compound_ack as module-level function (02-04)**: Not an instance method — matches test import pattern, enables direct byte-level testing without SPRRadio instance
 11. **_check_eof_response as instance method (02-04)**: Independently testable D-06 gate without running full send_file() sequence
 12. **eof_timeout = max(self.timeout_ms, 10000) (02-04)**: Pitfall 5 mitigation — radio takes ~1.45s post-EOF; 10s minimum budget for EOF Succeeded and terminal ack reads
+13. **ProgressState dataclass (02-05)**: Mutable progress state shared between on_progress callback and CLI error formatter; enables exact byte-offset failure copy without exception message parsing
+14. **run_upload_with_progress returns ProgressState (02-05)**: State captured before RuntimeError propagates so CLI always has last known sent/total for the failure copy line
+15. **monkeypatch run_upload_with_progress in happy-path test (02-05)**: Avoids rich Console / sys.stdout capsys interaction by bypassing the progress layer in unit tests; CLI success-copy rendering still exercised
 
 ## Critical Path
 
@@ -79,15 +82,17 @@ progress:
 | 02 | 02 | 210 | 1/1 | 1 |
 | 02 | 03 | 90  | 1/1 | 2 |
 | 02 | 04 | 480 | 1/1 | 2 |
+| 02 | 05 | 360 | 2/3 | 3 (hardware checkpoint pending) |
 
 ## Session Info
 
-- **Stopped at**: Completed 02-04-PLAN.md (send_file() upload driver — RED->GREEN, 10 tests green)
-- **Last session**: 2026-05-29T20:00:00Z
+- **Stopped at**: 02-05-PLAN.md Task 3 — hardware-gated checkpoint (physical SPR 7800S required)
+- **Last session**: 2026-05-29T19:22:14Z
 
 ## Next Steps
 
 1. ~~Execute 02-02 (protocol upload builders — Wave 1)~~ DONE
 2. ~~Execute 02-03 (pre-upload file validation — Wave 2: F2-d/e/f GREEN)~~ DONE
 3. ~~Execute 02-04 (send_file() upload driver — Wave 2: F3 GREEN)~~ DONE
-4. Execute next Phase 2 plan (CLI upload path — turn F2-a/b/c GREEN)
+4. ~~Execute 02-05 Tasks 1-2 (CLI upload path — upload_ui.py + cli.py upload wiring)~~ DONE
+5. **PENDING**: 02-05 Task 3 — connect physical SPR 7800S and run 587 KB end-to-end upload (F3-m hardware gate)
