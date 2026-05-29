@@ -2,8 +2,8 @@
 
 ## Current Status
 - **Phase**: 02-file-upload-transfer
-- **Current Plan**: 02-01 complete (next: 02-02)
-- **Progress**: Phase 1 complete, Phase 2 plan 1/N complete
+- **Current Plan**: 02-02 complete (next: 02-03)
+- **Progress**: Phase 1 complete, Phase 2 plan 2/N complete
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-05-29
 
@@ -13,6 +13,8 @@
 3. **Offline-first**: No cloud/network requirements for MVP
 4. **Single-radio MVP**: Support one radio connection at a time to minimize scope
 5. **questionary+rich stack (D-08)**: Declared in requirements.txt and pyproject.toml; textual absent
+6. **CHANNEL_EOF_ACK separate constant (02-02)**: EOF-ACK frame uses `b"\x02\x00\x00\x02"`, distinct from upload channel `b"\x03\x00\x00\x02"` — byte-confirmed frame 1143
+7. **is_succeeded_response dual-check (02-02)**: Checks both `b"Succeeded"` and `b'code="0"'` for robustness
 
 ## Critical Path
 1. Phase 1 (USB Protocol) - **COMPLETE**
@@ -50,12 +52,13 @@
 | Phase | Plan | Duration (s) | Tasks | Files Changed |
 |-------|------|-------------|-------|---------------|
 | 02 | 01 | 226 | 3/3 | 7 |
+| 02 | 02 | 210 | 1/1 | 1 |
 
 ## Session Info
-- **Stopped at**: Completed 02-01-PLAN.md (Phase 2 test scaffold)
-- **Last session**: 2026-05-29T15:08:09Z
+- **Stopped at**: Completed 02-02-PLAN.md (protocol upload builders — RED->GREEN)
+- **Last session**: 2026-05-29T00:00:00Z
 
 ## Next Steps
-1. Execute 02-02 (protocol upload builders — Wave 1: turn F3-a/b/c/d/e/f/g/k GREEN)
+1. ~~Execute 02-02 (protocol upload builders — Wave 1)~~ DONE
 2. Execute 02-03 (usb_driver upload + validation — Wave 2: turn F2-d/e/f and F3-h/i/j/l GREEN)
 3. Execute 02-04 (CLI upload path — Wave 3: turn F2-a/b/c GREEN)
