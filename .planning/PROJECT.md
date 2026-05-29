@@ -70,8 +70,13 @@ The Harris SPR 7800S uses a USB CDC (Communications Device Class) protocol:
 - Timeout requirements for uploads
 - Radio behavior on repeated uploads
 
+## Current State
+- **Phase 1 (USB Protocol)**: complete — SPRRadio driver connects, handshakes, reads serial 046932 via EP 0x04/0x84.
+- **Phase 2 (File Upload & Transfer)**: complete (offline) — `spr-tool upload`/`--upload <path>` validates a .hcpa file, confirms against the connected radio, and uploads via the byte-confirmed 10-step stop-and-wait sequence with rich/non-TTY progress. 42/42 offline tests pass. One blocking item remains: the real 587 KB end-to-end upload must be verified on a physical SPR 7800S (tracked in 02-HUMAN-UAT.md; may surface the 0x0011/0x0015 multi-segment question).
+- **Next**: Phase 3 (Status & Verification).
+
 ## Decisions Made
-- **TUI**: textual (Python, modern, async-friendly)
-- **Serial communication**: pyserial + libusb if needed
+- **CLI/UI stack**: questionary (interactive file browser) + rich (progress bar) — chosen Phase 2 (D-08). NOT textual.
+- **Serial communication**: pyusb + libusb-package (USB bulk EP 0x04/0x84)
 - **Logging**: Simple JSON/CSV for serial numbers and upload history
-- **Testing**: Live radio testing during MVP
+- **Testing**: offline pytest suite (byte-exact capture fixtures) + live radio testing for hardware-gated steps
