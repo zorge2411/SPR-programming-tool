@@ -155,6 +155,60 @@ Plans:
 | **MVP Complete** | - | - | ASAP+28d |
 | Phase 5-6 | TBD | After MVP | - |
 
+### Phase 7: Extended `--info` Radio Details
+
+**Goal:** Extend the existing `spr-tool --info` output (currently only `serial_num` and
+`control_software_version`) to surface the full radio state exposed by the EP 0x84
+status XML, as captured in `spr_sus_capture.json`.
+
+**Requirements**: F1 (extended)
+
+**Deliverables**:
+- Expanded `protocol.parse_status()` (or a new sibling parser) that extracts the
+  additional XML elements observed in `spr_sus_capture.json`, including (at minimum):
+  - **Firmware**: `ipl_software_version` (alongside the existing `control_software_version`)
+  - **Identity / config**: `net_name`, `frequency`, `bandwidth`, `radio_mode`,
+    `covert_mode`, `beacon_mode`, `plain_text_mode`, `relay_net`, `active_relay`,
+    `role_id`, `echelon_id`
+  - **Battery**: `battery_id`, `voltage`, `temperature`, `design_capacity`,
+    `nominal_available_capacity`, `last_measured_discharge`,
+    `compensated_available_capacity`, `li_ion`
+  - **GPS**: `gps_fix`, `horizontal_accuracy`, `space_vehicle_info` count
+  - **RF**: `signal_strength`, `tx_status`, `rx_status`, `power`
+  - **Loaded files**: `fill_file_details`, `key_file_details`, `role_file_details`,
+    `system_config_file_details`, `cam_vector_file_details`, `crypto`, `modem`
+  - **Audio**: `headset`, `usbaudio`, `vol`, `alc`, `mic`, `sidetone`
+- Updated `SPRRadio.read_device_info()` (or a new method) returning a structured dict
+  carrying all of the above (preserve string types for IDs / serials; leading zeros
+  must survive — Phase 1 D-10).
+- CLI changes to render the expanded info nicely in the `--info` output (grouped by
+  category, `rich` table or sectioned text; respect NO_COLOR / non-TTY — Phase 2
+  UI-SPEC patterns).
+- Test fixtures mined byte-exact from `spr_sus_capture.json` (mirror Phase 1/2 pattern).
+
+**Dependencies**: Phase 1 (USB protocol + EP 0x04/0x84 status query are the foundation
+this extends). No dependency on Phases 2-6.
+
+**Risks**:
+- Some fields may only appear in specific radio configurations (GPS fix only if locked,
+  battery details only on battery-powered units) — parser must handle missing elements
+  gracefully (`None` / `"unavailable"` rather than KeyError).
+- Field semantics for the more obscure elements (e.g. `multimac`, `nbi`, `cam_vector_tag`)
+  may need researcher interpretation.
+
+**Acceptance**:
+- `spr-tool --info` against the real radio shows IPL version + frequency + battery +
+  GPS + loaded files in addition to the current serial + control software version.
+- Output is readable on a TTY (grouped, optionally colorized) and plain on non-TTY.
+- Fields that the radio doesn't return are shown as "unavailable" or omitted, not as
+  crashes or empty rows.
+- All new parsing covered by byte-exact tests against `spr_sus_capture.json` fixtures.
+
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd:plan-phase 7 to break down)
+
 ---
 
 ## Go/No-Go Criteria

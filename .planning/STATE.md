@@ -13,6 +13,11 @@ progress:
 
 # Project State: SPR 7800S Radio Programming Tool
 
+## Accumulated Context
+
+### Roadmap Evolution
+- Phase 7 added: Extended `--info` Radio Details (parse expanded EP 0x84 status XML from `spr_sus_capture.json` — IPL version, frequency, battery, GPS, loaded files, etc.; depends on Phase 1 only)
+
 ## Current Status
 
 - **Phase**: 02-file-upload-transfer
