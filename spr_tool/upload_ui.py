@@ -96,21 +96,27 @@ def run_upload_with_progress(
     file_path: str,
     serial: str,
     console: Console,
+    state: "ProgressState | None" = None,
 ) -> ProgressState:
     """Run radio.send_file with progress display appropriate to the terminal type.
 
     TTY: renders an animated rich progress bar labelled with filename and serial.
     Non-TTY: emits periodic plain-text lines at each ~25% milestone.
 
-    Returns a ProgressState with the last known sent/total so the CLI can
-    build the byte-offset failure copy on RuntimeError.
+    If `state` is provided, it is mutated in-place as upload progresses; the
+    same object is also returned. This lets the caller observe the last known
+    sent/total even when send_file raises mid-upload — required for the
+    byte-offset failure copy. If `state` is None, a fresh one is created.
 
-    Raises RuntimeError (from send_file) on upload failure — callers must
-    catch it and use the returned state for the error message.
+    Raises RuntimeError (from send_file) on upload failure — callers should
+    catch it and use the (mutated) state object for the error message.
     """
     total = os.path.getsize(file_path)
     filename = os.path.basename(file_path)
-    state = ProgressState(sent=0, total=total)
+    if state is None:
+        state = ProgressState(sent=0, total=total)
+    else:
+        state.total = total
 
     if console.is_terminal:
         # TTY path: animated rich progress bar

@@ -175,9 +175,15 @@ def test_upload_happy_path(tmp_path, monkeypatch, capsys):
     # Bypass run_upload_with_progress entirely to avoid rich Console / isatty issues
     from spr_tool.upload_ui import ProgressState
 
-    def fake_run_upload(radio, file_path, serial, console):
+    def fake_run_upload(radio, file_path, serial, console, state=None):
         import os
-        return ProgressState(sent=os.path.getsize(file_path), total=os.path.getsize(file_path))
+        size = os.path.getsize(file_path)
+        if state is None:
+            state = ProgressState(sent=size, total=size)
+        else:
+            state.sent = size
+            state.total = size
+        return state
 
     monkeypatch.setattr("spr_tool.upload_ui.run_upload_with_progress", fake_run_upload)
 

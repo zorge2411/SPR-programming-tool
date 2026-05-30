@@ -208,7 +208,12 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
     state = upload_ui.ProgressState(sent=0, total=total)
 
     try:
-        state = upload_ui.run_upload_with_progress(radio, file_path, serial, console)
+        # Pass `state` in so the callback mutates the caller-visible object —
+        # otherwise on RuntimeError the local would never be rebound and the
+        # failure copy would always report 0%.
+        state = upload_ui.run_upload_with_progress(
+            radio, file_path, serial, console, state=state
+        )
     except RuntimeError as e:
         err_msg = str(e)
         pct = state.pct
@@ -231,6 +236,11 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
                 "reconnect and re-run the upload.",
                 file=sys.stderr
             )
+        # With --debug, surface the underlying RuntimeError text + traceback
+        # so the multi-segment / mid-upload behavior can be diagnosed.
+        if args.debug:
+            print(f"DEBUG underlying error: {err_msg}", file=sys.stderr)
+            logger.debug("Upload failed mid-stream", exc_info=True)
         return 1
     finally:
         radio.close()
