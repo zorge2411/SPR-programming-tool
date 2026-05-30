@@ -376,11 +376,17 @@ class SPRRadio:
         self._ep_write(protocol.build_ctrl_response_frame(), "CTRL_RESPONSE", self.timeout_ms)
 
         # Step 6: Stream file data (stop-and-wait, per-chunk ACK)
+        _debug = logger.isEnabledFor(logging.DEBUG)
         with open(file_path, "rb") as f:
             seq = 1
             sent = 0
             for chunk in iter(lambda: f.read(protocol.CHUNK_DATA_SIZE), b""):
                 frame = protocol.build_data_chunk_frame(seq, chunk, protocol.MSG_DATA_CHUNK)
+                if _debug:
+                    logger.debug(
+                        "chunk %d write: %d B, first 16 hex: %s",
+                        seq, len(frame), frame[:16].hex(),
+                    )
                 self._ep_write(
                     frame,
                     f"DATA_CHUNK seq={seq} offset={sent}",
@@ -390,6 +396,11 @@ class SPRRadio:
                     f"DATA_CHUNK ACK seq={seq} offset={sent}",
                     self.timeout_ms,
                 )
+                if _debug:
+                    logger.debug(
+                        "chunk %d ACK read: %d B, raw hex: %s",
+                        seq, len(raw), raw[:64].hex(),
+                    )
                 if len(raw) < 12:
                     pct = int(sent / total * 100) if total else 0
                     raise RuntimeError(
@@ -399,21 +410,16 @@ class SPRRadio:
                 ack_type = struct.unpack_from("<H", raw, 8)[0]
                 ack_seq = struct.unpack_from("<H", raw, 10)[0]
                 # len(raw) > 12 => single-transfer compound ACK — accepted, not an error.
-                # If ack arrived as a plain 12-byte transfer followed by a separate
-                # Succeeded transfer (split delivery on WinUSB), drain the stale
-                # Succeeded frame now so it does not pollute the next ACK read.
+                # NOTE: per-chunk drain (H-FIX-A, commit 5adac5b) was reverted because it
+                # caused stream corruption on non-boundary chunks (regression to chunk 34).
+                # A boundary-aware drain will be re-introduced once the live hex-dump
+                # confirms exactly which chunk number(s) trigger the split Succeeded transfer.
                 if ack_type != protocol.MSG_DATA_CHUNK or ack_seq != seq:
                     pct = int(sent / total * 100) if total else 0
                     raise RuntimeError(
                         f"ACK mismatch at {pct}% ({sent}/{total}): expected "
                         f"type=0x{protocol.MSG_DATA_CHUNK:04x} seq={seq}, "
                         f"got type=0x{ack_type:04x} seq={ack_seq}"
-                    )
-                # Drain any split end-of-segment Succeeded that arrived as a
-                # separate bulk transfer (H-FIX-A: 200 ms short-timeout read).
-                if len(raw) == 12:
-                    self._drain_segment_marker(
-                        f"DATA_CHUNK drain seq={seq} offset={sent}"
                     )
                 sent += len(chunk)
                 if on_progress:

@@ -1,16 +1,17 @@
 ---
-status: awaiting_human_verify
+status: investigating
 trigger: "During a live 587 KB .hcpa upload, send_file() raises ACK mismatch at 44% (261504/586733): expected type=0x0010 seq=65, got type=0x0001 seq=121. Chunks 1–64 ACK normally; chunk 65 read returns a CTRL_RESPONSE Succeeded XML frame instead of a data-chunk ACK."
 created: 2026-05-30T00:00:00Z
-updated: 2026-05-30T01:00:00Z
+updated: 2026-05-30T02:00:00Z
 symptoms_prefilled: true
 ---
 
 ## Current Focus
 
-hypothesis: CONFIRMED (offline). H-FIX-A applied: _drain_segment_marker() performs a 200 ms short-timeout read after every plain 12-byte chunk ACK. If a Succeeded XML frame is waiting (split-transfer case), it is discarded. If nothing is waiting (normal case, 143 of 144 chunks), USBTimeoutError is caught and discarded. Fix is harmless in both cases.
-test: COMPLETE offline. pytest 43/43 green including new test_compound_ack_split_across_reads (F3-n) which seeds [plain_ack_1, succeeded_frame, plain_ack_2, None_timeout, ...] and asserts send_file() completes without raising.
-next_action: Human hardware verification — run live upload, observe whether it completes or stalls at a new chunk number.
+hypothesis: H-REVISED — The always-on per-chunk drain (H-FIX-A) consumed legitimate in-flight ACK data on non-boundary chunks. The 200 ms drain window is not safe at every chunk: on a real WinUSB/IocpProactor stack a partial ACK fragment or the leading bytes of the next read can arrive within that window and be silently discarded, misaligning the frame stream. The original chunk-65 failure was a real end-of-segment Succeeded arriving split from the ACK, but that split only occurs at segment boundaries (chunk 64, 128, ...), not at every chunk. Applying the drain blindly after every 12-byte ACK introduced corruption earlier in the stream.
+test: DIAGNOSTIC PHASE — revert per-chunk drain call in send_file (keep helper intact), add hex-dump DEBUG logging on every EP 0x84 read in the chunk loop, re-run live to capture raw bytes around the failure point and around chunk-64 boundary.
+expecting: With drain removed the stream returns to original behavior (fails at chunk 65 / 44%). Hex-dump output will reveal exactly what the radio transmits at the chunk-64 boundary — a second Succeeded transfer or some other frame — letting us design a boundary-aware fix.
+next_action: AWAITING hardware capture — user to run `spr-tool --debug upload ... 2>&1 | Tee-Object -FilePath upload-trace.log` and paste last ~50 chunk-loop lines.
 
 ## Symptoms
 
@@ -28,10 +29,14 @@ started: First-ever live upload attempt. Never worked end-to-end.
   evidence: That bug was in read_device_info() burst write pattern. It is confirmed fixed and unrelated to the chunk loop.
   timestamp: 2026-05-30T00:00:00Z
 
+- hypothesis: H-FIX-A (always-on per-chunk drain) — _drain_segment_marker() called after every plain 12-byte ACK is safe
+  evidence: Live run with H-FIX-A (commit 5adac5b) regressed EARLIER: failed at chunk 34 (22%) with type=0x0b34 seq=2. 0x0b34 is not a known SPR type; seq=2 is nonsensical for chunk 34. These are misaligned bytes. Drain log lines ("drained end-of-segment Succeeded frame") never appeared — confirming the drain timed out 33 times and never actually drained anything useful, yet still corrupted the stream. The 200 ms wait consumed legitimate in-flight ACK data (fragment, partial transfer, or next-chunk bytes) on non-boundary chunks.
+  timestamp: 2026-05-30T02:00:00Z
+
 ## Evidence
 
 - timestamp: 2026-05-30T00:00:00Z
-  checked: usb_driver.py send_file() chunk loop (lines 334–367)
+  checked: usb_driver.py send_file() chunk loop (lines 334-367)
   found: After _ep_read() returns, code checks len(raw) < 12 (short ACK), then struct.unpack ack_type from raw[8:10] and ack_seq from raw[10:12]. If ack_type != MSG_DATA_CHUNK (0x0010) OR ack_seq != seq → raises RuntimeError. No special handling for a stale Succeeded (type=0x0001) frame. is_compound_ack() exists but is NEVER called inside send_file().
   implication: If the radio sends the plain 12-byte ACK and the Succeeded XML as TWO separate bulk transfers (possible on real WinUSB), chunk 64's plain ACK is consumed, Succeeded XML sits in EP FIFO, chunk 65's _ep_read() returns that Succeeded frame, mismatch is raised.
 
@@ -42,17 +47,22 @@ started: First-ever live upload attempt. Never worked end-to-end.
 
 - timestamp: 2026-05-30T00:00:00Z
   checked: 02-RESEARCH.md Pitfall 2, Per-Chunk ACK Cadence section
-  found: "The last chunk of each segment type gets a compound response (116 bytes instead of 12): the 12-byte chunk ack PLUS an appended Succeeded XML." Also: "Always read with max_len=65536." The capture's compound ACK for chunk 6 was 116 bytes in one transfer. The large buffer advice was given to handle this WITHIN one read — but that was a 23 KB file on the capture hardware, not WinUSB with a 587 KB upload. On WinUSB the USB HCD may deliver a 12-byte USB frame for the ACK and a separate 112-byte USB frame for the Succeeded in two distinct dev.read() calls.
+  found: "The last chunk of each segment type gets a compound response (116 bytes instead of 12): the 12-byte chunk ack PLUS an appended Succeeded XML." Also: "Always read with max_len=65536." The capture's compound ACK for chunk 6 was 116 bytes in one transfer. The large buffer advice was given to handle this WITHIN one read -- but that was a 23 KB file on the capture hardware, not WinUSB with a 587 KB upload. On WinUSB the USB HCD may deliver a 12-byte USB frame for the ACK and a separate 112-byte USB frame for the Succeeded in two distinct dev.read() calls.
   implication: The gap between 12-byte-single-transfer (capture) vs two-transfer (real WinUSB) is real and explains the symptom exactly.
 
 - timestamp: 2026-05-30T00:00:00Z
-  checked: Error byte math — 0x0001 at offset 8 of returned frame, 0x0079 at offset 10
-  found: MSG_CTRL_RESP = 0x0001. SUCCEEDED_XML is 96 bytes. The Succeeded response FRAME is 8 header bytes + 96 XML = 104 bytes. But the inner nested framing of FRAME_1136_SUCCEEDED shows an outer 8-byte header then an inner frame header (01 00 60 00 00 02 03 00). Bytes at position 8 = 0x0001, position 10 = 0x60 = 96 decimal. But error says seq=121=0x79. 0x79=121 and 0x60=96 — mismatch. Checking: the radio's Succeeded XML frame is ALSO wrapped: FRAME_1136_SUCCEEDED = outer8 + inner_header8 + SUCCEEDED_XML. The inner_header is "01 00 60 00 00 02 03 00". So at offset 8 of the returned raw bytes we get 0x01 (type), at offset 10 we get 0x60 = 96. But the error says ack_seq=121=0x79. So the actual Succeeded response seen at chunk 65 differs from FRAME_1136. More likely: the radio sends a different Succeeded format inline with the ACK. Let me recheck: FRAME_1095_PLAIN_ACK = "000004000002030010000100" — ack_type at [8:10] = 0x0010, ack_seq at [10:12] = 0x0001. FRAME_1136_SUCCEEDED outer header = "0000000000020300" — bytes [8:10] would be 0x0001 (inner frame type) only if the outer header is 8 bytes making bytes 8-9 the inner msg_type. But raw outer bytes [8:10] come from FRAME_1136 which starts with outer8 then inner msg_type 0x01 00. So raw[8]=0x01 raw[9]=0x00 → ack_type=0x0001, raw[10]=0x60=96 decimal → ack_seq=96. But actual error says seq=121=0x79. 0x79=121. Perhaps the Succeeded response mid-stream has a different payload size. SUCCEEDED_XML is 96 bytes per fixture; 0x60=96. But 0x0079=121. XML length 121 would be a longer Succeeded or a different response. Regardless, the type mismatch (0x0001 vs 0x0010) is definitive and proves this is a Succeeded/CTRL_RESP frame.
-  implication: Whether paylen is 96 or 121, the frame type 0x0001 = MSG_CTRL_RESP and this is NOT a chunk ACK. The split-delivery hypothesis is confirmed by the type field alone.
+  checked: Error byte math -- 0x0001 at offset 8 of returned frame, 0x0079 at offset 10
+  found: MSG_CTRL_RESP = 0x0001. Whether paylen is 96 or 121, the frame type 0x0001 = MSG_CTRL_RESP and this is NOT a chunk ACK. The split-delivery hypothesis is confirmed by the type field alone.
+  implication: Chunk 64's plain ACK consumed; Succeeded XML sat in FIFO; chunk 65 _ep_read got it.
+
+- timestamp: 2026-05-30T02:00:00Z
+  checked: Live run output after H-FIX-A (commit 5adac5b)
+  found: Failure at chunk 34 (134838/586733 = 22%), type=0x0b34 seq=2. 0x0b34 = 2868 decimal -- not a known SPR type. No "drained end-of-segment Succeeded frame" log lines appeared anywhere in the run. Drain timed out 33 times silently, yet the stream was misaligned by chunk 34.
+  implication: The drain's 200 ms window on a real IocpProactor USB stack can intercept a legitimate in-flight ACK fragment or an ACK that arrived slightly late. Silent discard of that data => frame boundary lost => garbage type/seq on next parse. Per-chunk drain is categorically unsafe. Drain is only acceptable when the caller has certainty a segment-marker transfer is pending (i.e., at a known segment boundary).
 
 ## Resolution
 
-root_cause: The radio sends the end-of-segment compound ACK as two separate USB bulk transfers on real WinUSB hardware: (1) a plain 12-byte chunk ACK for the last chunk in the segment, (2) a Succeeded XML frame in a separate transfer. The original send_file() chunk loop had no drain path for this split. Chunk 64's plain ACK was consumed normally; the Succeeded XML frame sat in the EP FIFO; chunk 65's _ep_read() returned that Succeeded frame (type=0x0001, paylen interpreted as seq=121=0x79); ACK mismatch raised at 44%.
-fix: Added _drain_segment_marker() helper to SPRRadio in spr_tool/usb_driver.py. Called after every plain 12-byte chunk ACK. Performs a 200 ms short-timeout read: if a Succeeded frame is returned, discard it silently; if USBTimeoutError, return normally (no stale frame). Added None sentinel support to conftest.py mock_radio (None in queue → USBTimeoutError). Added test_compound_ack_split_across_reads (F3-n) to tests/test_usb_driver.py. Updated test_send_file_happy_path to include None drain-sentinels after each ACK.
-verification: pytest 43/43 green offline. Awaiting hardware confirmation.
-files_changed: [spr_tool/usb_driver.py, tests/test_usb_driver.py, tests/conftest.py]
+root_cause: PARTIAL -- established that a split end-of-segment Succeeded transfer causes chunk-65 failure, AND that a blind per-chunk drain is unsafe (regresses to chunk-34 failure with garbage framing). True root cause detail -- whether the Succeeded arrives only at chunk 64 vs other boundaries, and what byte sequence the radio actually sends -- requires the diagnostic hex-dump capture from the next live run.
+fix: PENDING -- reverted per-chunk drain call (keeping helper intact). Added per-read hex-dump diagnostic logging in the chunk loop (gated on DEBUG). test_compound_ack_split_across_reads repurposed to test _drain_segment_marker in isolation (helper is no longer wired into the chunk loop). Awaiting live trace to design boundary-aware fix.
+verification: pytest 43/43 green with reverted drain + updated tests. Hardware capture pending.
+files_changed: [spr_tool/usb_driver.py, tests/test_usb_driver.py]
