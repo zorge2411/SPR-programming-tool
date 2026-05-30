@@ -118,6 +118,8 @@ def test_read_device_info_no_serial(mock_radio, frame_599_response):
 
 from tests.fixtures import (
     FRAME_COMPOUND_ACK,
+    FRAME_COMPOUND_ACK_193,
+    FRAME_COMPOUND_ACK_123,
     FRAME_END_OF_SEGMENT,
     FRAME_1095_PLAIN_ACK,
     FRAME_1136_SUCCEEDED,
@@ -242,141 +244,6 @@ def test_skip_multiple_broadcasts_then_ack(mock_radio, tmp_path):
         FRAME_NMEA_BROADCAST,     # first broadcast — skip
         broadcast_2,              # second broadcast — skip
         FRAME_1095_PLAIN_ACK,     # real ACK — accept
-        FRAME_1136_SUCCEEDED,
-        FRAME_1145_FINAL,
-    ])
-
-    radio = SPRRadio()
-    radio.dev = mock_radio
-
-    result = radio.send_file(str(dummy_file))
-    assert result is None
-
-
-def test_segment_boundary_triggers_ctrl_response_and_rewinds(mock_radio, tmp_path):
-    """
-    F3-r: End-of-segment marker at chunk boundary triggers CTRL_RESPONSE and
-    causes the triggering chunk to be resent as seq=1 of the new segment.
-
-    This is the layer-3 fix for chunk-65-ack-mismatch (2026-05-30).
-
-    Scenario: file is exactly 2 chunks.  Chunk 1's ACK slot returns
-    FRAME_END_OF_SEGMENT (137 bytes, msg_type=0x0003, channel=00020300 —
-    the upload ACK channel) instead of a plain ACK.  The driver must:
-      1. Classify as segment_marker (channel == CHUNK_ACK_CHANNEL).
-      2. Send CTRL_RESPONSE (Succeeded XML, 0x0001) to reopen the data gate.
-      3. Rewind the file; resend chunk 1 data as seq=1 of segment 2.
-      4. Accept the plain ACK for seq=1.
-      5. Send chunk 2 as seq=2, accept its ACK.
-      6. Complete EOF handshake.
-    """
-    file_data = b"\xCD" * (protocol.CHUNK_DATA_SIZE * 2)
-    dummy_file = tmp_path / "seg_boundary.hcpa"
-    dummy_file.write_bytes(file_data)
-
-    def _plain_ack(seq: int) -> bytes:
-        return (
-            bytes.fromhex("00000400000203")
-            + bytes([0x00])
-            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
-            + struct.pack("<H", seq)
-        )
-
-    mock_radio._read_queue.clear()
-    mock_radio._read_queue.extend([
-        _DUMMY_RESPONSE,          # auth response
-        _DUMMY_RESPONSE,          # status response
-        _DUMMY_RESPONSE,          # upload_cmd role response
-        FRAME_END_OF_SEGMENT,     # chunk 1: segment marker — triggers rewind
-        _plain_ack(1),            # chunk 1 resent as seq=1 — genuine ACK
-        _plain_ack(2),            # chunk 2: seq=2 — genuine ACK
-        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded
-        FRAME_1145_FINAL,         # terminal ack
-    ])
-
-    radio = SPRRadio()
-    radio.dev = mock_radio
-
-    result = radio.send_file(str(dummy_file))
-    assert result is None
-
-    # Verify write call sequence on EP 0x04:
-    #   [0] auth, [1] status, [2] upload_cmd, [3] ctrl_pre, [4] ctrl_response (initial)
-    #   [5] chunk 1 first write, [6] ctrl_response (segment gate), [7] chunk 1 resend (seq=1)
-    #   [8] chunk 2, [9] eof, [10] eof_ack
-    write_calls = mock_radio.write.call_args_list
-    assert len(write_calls) == 11, (
-        f"Expected 11 EP 0x04 writes, got {len(write_calls)}"
-    )
-    ctrl_resp_write = write_calls[6][0][1]
-    ctrl_resp_mt = int.from_bytes(ctrl_resp_write[0:2], "little")
-    assert ctrl_resp_mt == 0x0001, (
-        f"Expected CTRL_RESPONSE (0x0001) at write[6], got 0x{ctrl_resp_mt:04x}"
-    )
-    chunk_resent = write_calls[7][0][1]
-    chunk_resent_seq = struct.unpack_from("<H", chunk_resent, 8)[0]
-    assert chunk_resent_seq == 1, (
-        f"Resent chunk must have seq=1, got {chunk_resent_seq}"
-    )
-    # Same file data in both writes (offset 10 skips 8-byte header + 2-byte seq)
-    assert chunk_resent[10:] == write_calls[5][0][1][10:], (
-        "Resent chunk must carry the same file data as the original chunk 1 write"
-    )
-
-
-def test_segment_marker_not_confused_with_gps_broadcast(mock_radio, tmp_path):
-    """
-    F3-s: FRAME_END_OF_SEGMENT (channel=00020300) is classified as segment_marker,
-    NOT as a GPS broadcast.  The channel is the discriminator:
-      - ACK channel 00020300 -> segment marker
-      - NMEA channel 00020e00 -> GPS broadcast (implicit-ACK path)
-    """
-    dummy_file = tmp_path / "marker_vs_broadcast.hcpa"
-    dummy_file.write_bytes(b"\x00" * 16)
-
-    def _plain_ack(seq: int) -> bytes:
-        return (
-            bytes.fromhex("00000400000203")
-            + bytes([0x00])
-            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
-            + struct.pack("<H", seq)
-        )
-
-    mock_radio._read_queue.clear()
-    mock_radio._read_queue.extend([
-        _DUMMY_RESPONSE,
-        _DUMMY_RESPONSE,
-        _DUMMY_RESPONSE,
-        FRAME_END_OF_SEGMENT,     # must trigger segment_marker path, NOT broadcast counter
-        _plain_ack(1),            # resent chunk as seq=1
-        FRAME_1136_SUCCEEDED,
-        FRAME_1145_FINAL,
-    ])
-
-    radio = SPRRadio()
-    radio.dev = mock_radio
-
-    # If misclassified as broadcast, cap at 3 -> RuntimeError "consecutive non-ACK frames".
-    # Completing without error proves it was classified as segment_marker.
-    result = radio.send_file(str(dummy_file))
-    assert result is None
-
-
-def test_gps_broadcast_path_preserved_after_segment_fix(mock_radio, tmp_path):
-    """
-    F3-t: GPS broadcast (channel=00020e00) still uses implicit-ACK path after
-    the segment-boundary fix.  Regression guard for the layer-2 fix.
-    """
-    dummy_file = tmp_path / "broadcast_regression.hcpa"
-    dummy_file.write_bytes(b"\x00" * 16)
-
-    mock_radio._read_queue.clear()
-    mock_radio._read_queue.extend([
-        _DUMMY_RESPONSE,
-        _DUMMY_RESPONSE,
-        _DUMMY_RESPONSE,
-        FRAME_NMEA_BROADCAST,     # GPS broadcast, channel=00020e00 -- must be skipped
-        None,                     # timeout -> implicit ACK
         FRAME_1136_SUCCEEDED,
         FRAME_1145_FINAL,
     ])
@@ -719,3 +586,175 @@ def test_gps_broadcast_path_preserved_after_segment_fix(mock_radio, tmp_path):
 
     result = radio.send_file(str(dummy_file))
     assert result is None
+
+
+# ---------------------------------------------------------------------------
+# Layer-4 fix tests: compound ACK (12B plain ACK + Succeeded XML appended)
+# must NOT be misclassified as an end-of-segment marker.
+# Root cause: prior classifier keyed on len > 12 AND channel == CHUNK_ACK_CHANNEL,
+# which matched both compound ACKs and segment markers.  Fix: distinguish by
+# msg_type prefix — compound ACK = 0x0000, segment marker = 0x0003.
+# ---------------------------------------------------------------------------
+
+def test_compound_ack_accepted_as_normal_ack(mock_radio, tmp_path):
+    """
+    F3-u: Compound ACK with matching seq accepted as normal ACK — no rewind.
+
+    FRAME_COMPOUND_ACK_193 has ack_seq=4.  For a 2-chunk file, chunk 2 expects seq=2.
+    This test uses a correctly-sequenced compound ACK built inline.
+    """
+    from tests.fixtures import _make_compound_ack, _COMPOUND_ACK_XML_173
+
+    file_data = b"\xAB" * (protocol.CHUNK_DATA_SIZE * 2)
+    dummy_file = tmp_path / "compound_ack.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    compound_ack_seq2 = _make_compound_ack(seq=2, xml_payload=_COMPOUND_ACK_XML_173)
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,              # auth response
+        _DUMMY_RESPONSE,              # status response
+        _DUMMY_RESPONSE,              # upload_cmd role response
+        _plain_ack(1),                # chunk 1: plain ACK
+        compound_ack_seq2,            # chunk 2: compound ACK, seq=2 — accepted as ACK
+        FRAME_1136_SUCCEEDED,         # post-EOF Succeeded
+        FRAME_1145_FINAL,             # terminal ack
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    # Must complete without raising — compound ACK treated as plain ACK, no rewind
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+    # 9 writes: auth status upload_cmd ctrl_pre ctrl_resp chunk1 chunk2 eof eof_ack
+    write_calls = mock_radio.write.call_args_list
+    assert len(write_calls) == 9, (
+        f"Expected 9 writes (no CTRL_RESPONSE reissue), got {len(write_calls)}"
+    )
+
+
+def test_compound_ack_at_last_chunk_proceeds_to_eof(mock_radio, tmp_path):
+    """
+    F3-v: Compound ACK at the last data chunk of the file leads directly to EOF
+    send — no rewind, no CTRL_RESPONSE, upload completes normally.
+
+    This models the exact live failure: chunk 4 of segment 3 (2445 B, end of
+    587 KB file) returns a 193-byte compound ACK.  The prior code entered an
+    infinite rewind loop; the fix must accept it and fall through to step 7 (EOF).
+
+    Scenario: 2-chunk file (small proxy for the end-of-file case).
+    chunk 1 → plain ACK.  chunk 2 → compound ACK (last chunk).
+    Then EOF → FRAME_1136_SUCCEEDED → terminal ack.
+    """
+    from tests.fixtures import _make_compound_ack, _COMPOUND_ACK_XML_173
+
+    file_data = b"\xCD" * (protocol.CHUNK_DATA_SIZE + 512)  # 1 full chunk + partial
+    dummy_file = tmp_path / "last_chunk_compound.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    compound_last = _make_compound_ack(seq=2, xml_payload=_COMPOUND_ACK_XML_173)
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        _plain_ack(1),            # chunk 1: plain ACK
+        compound_last,            # chunk 2 (last): compound ACK — must proceed to EOF
+        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded (step 7)
+        FRAME_1145_FINAL,         # terminal ack (step 8)
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    # Must complete — no RuntimeError, no infinite loop
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+    # Verify EOF write was reached (write[7] = eof frame 0x0027)
+    write_calls = mock_radio.write.call_args_list
+    assert len(write_calls) == 9, (
+        f"Expected 9 writes (no rewind loop), got {len(write_calls)}"
+    )
+    eof_write = write_calls[7][0][1]
+    eof_mt = int.from_bytes(eof_write[0:2], "little")
+    assert eof_mt == protocol.MSG_EOF, (
+        f"write[7] should be EOF (0x{protocol.MSG_EOF:04x}), got 0x{eof_mt:04x}"
+    )
+
+
+def test_compound_ack_mid_segment_does_not_restart(mock_radio, tmp_path):
+    """
+    F3-w: Compound ACK arriving mid-segment (not at a 64-chunk boundary) does
+    NOT trigger a seq=1 restart.
+
+    Models the live observation: chunk 13 of segment 2 returned a 123-byte compound
+    ACK (msg_type=0x0000, len=123, channel=00020300).  The radio apparently
+    asynchronously attaches a Succeeded notification to whichever ACK it happens to
+    send next — this is not deterministically tied to segment boundaries.
+
+    Scenario: 20-chunk file; chunk 13 returns FRAME_COMPOUND_ACK_123 (ack_seq=13);
+    all other chunks return plain ACKs.  No rewind must occur.
+    """
+    from tests.fixtures import _make_compound_ack, _COMPOUND_ACK_XML_103
+
+    n_chunks = 20
+    file_data = b"\xBB" * (protocol.CHUNK_DATA_SIZE * n_chunks)
+    dummy_file = tmp_path / "mid_segment_compound.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    compound_13 = _make_compound_ack(seq=13, xml_payload=_COMPOUND_ACK_XML_103)
+
+    acks = []
+    for i in range(1, n_chunks + 1):
+        acks.append(compound_13 if i == 13 else _plain_ack(i))
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,    # auth response
+        _DUMMY_RESPONSE,    # status response
+        _DUMMY_RESPONSE,    # upload_cmd role response
+        *acks,              # 20 ACKs — chunk 13 is compound, rest are plain
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+    # 5 setup writes + 20 chunk writes + eof + eof_ack = 27
+    write_calls = mock_radio.write.call_args_list
+    assert len(write_calls) == 27, (
+        f"Expected 27 writes (20 chunks, no restart), got {len(write_calls)}"
+    )

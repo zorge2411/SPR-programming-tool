@@ -103,3 +103,92 @@ FRAME_NMEA_BROADCAST = (
 )
 # Sanity: total length must be 8 (header) + 103 (payload) = 111 bytes
 assert len(FRAME_NMEA_BROADCAST) == 111, f"FRAME_NMEA_BROADCAST length={len(FRAME_NMEA_BROADCAST)}, expected 111"
+
+# ---------------------------------------------------------------------------
+# Compound ACK frames — observed live at multiple points during the 587 KB upload
+# (chunk-65-ack-mismatch regression fix, 2026-05-30).
+#
+# A compound ACK is a SINGLE bulk transfer that begins with a valid 12-byte plain
+# chunk ACK (msg_type=0x0000, paylen=4, ack_type=0x0010, ack_seq=N) immediately
+# followed by an appended msg_type=0x0001 Succeeded XML frame on the same channel.
+#
+# This is DISTINCT from FRAME_END_OF_SEGMENT:
+#   FRAME_END_OF_SEGMENT  starts with msg_type=0x0003  — NO plain ACK prefix
+#   FRAME_COMPOUND_ACK_*  starts with msg_type=0x0000  — INCLUDES a valid ACK prefix
+#
+# Classification rule (in _classify_ep84_frame):
+#   compound ACK:  raw[0:2]=0x0000  AND  raw[2:4]=0x0004 (paylen=4 matches plain ACK)
+#                  AND  raw[8:10]=0x0010 (ack_type)  AND  len>12
+#   Treatment: extract raw[:12] as the genuine chunk ACK; log+discard the trailing
+#   Succeeded; return ("ack", raw[:12]) — do NOT rewind, do NOT send CTRL_RESPONSE.
+#
+# Two shapes observed live (both on channel CHUNK_ACK_CHANNEL = 00020300):
+#
+#   193-byte variant (last chunk of file, chunk 4 of segment 3):
+#     bytes  0-11:  plain ACK (msg_type=0x0000 paylen=4 channel=00020300 ack_type=0x0010 ack_seq=4)
+#     bytes 12-19:  appended header (msg_type=0x0001 paylen=0xAD=173 channel=00020300)
+#     bytes 20-192: 173-byte Succeeded XML
+#     total: 12 + 8 + 173 = 193 bytes
+#
+#   123-byte variant (mid-segment, chunk 13 of segment 2):
+#     bytes  0-11:  plain ACK (msg_type=0x0000 paylen=4 channel=00020300 ack_type=0x0010 ack_seq=13)
+#     bytes 12-19:  appended header (msg_type=0x0001 paylen=0x67=103 channel=00020300)
+#     bytes 20-122: 103-byte Succeeded XML
+#     total: 12 + 8 + 103 = 123 bytes
+# ---------------------------------------------------------------------------
+
+def _make_compound_ack(seq: int, xml_payload: bytes) -> bytes:
+    """Build a compound ACK frame for the given seq number and Succeeded XML payload."""
+    paylen = len(xml_payload)
+    plain_ack = (
+        bytes.fromhex("00000400")               # msg_type=0x0000 paylen=4
+        + bytes.fromhex("00020300")             # channel=CHUNK_ACK_CHANNEL
+        + bytes.fromhex("1000")                 # ack_type=0x0010
+        + bytes([seq & 0xFF, (seq >> 8) & 0xFF])  # ack_seq LE
+    )
+    appended_header = (
+        bytes.fromhex("0100")                          # msg_type=0x0001
+        + bytes([paylen & 0xFF, (paylen >> 8) & 0xFF]) # paylen LE
+        + bytes.fromhex("00020300")                    # channel=CHUNK_ACK_CHANNEL
+    )
+    return plain_ack + appended_header + xml_payload
+
+
+# 173-byte Succeeded XML payload — radio's extended variant observed in the 193-byte frame.
+# The canonical SUCCEEDED_XML (96 bytes) is padded to 173 bytes to match the observed paylen.
+_COMPOUND_ACK_XML_173 = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<response><result code="0" string="Succeeded"/></response>'
+    + b' ' * (173 - len(
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<response><result code="0" string="Succeeded"/></response>'
+    ))
+)
+assert len(_COMPOUND_ACK_XML_173) == 173, (
+    f"_COMPOUND_ACK_XML_173 must be 173 bytes, got {len(_COMPOUND_ACK_XML_173)}"
+)
+
+# 103-byte Succeeded XML payload — mid-segment variant observed in the 123-byte frame.
+_COMPOUND_ACK_XML_103 = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<response><result code="0" string="Succeeded"/></response>'
+    + b' ' * (103 - len(
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<response><result code="0" string="Succeeded"/></response>'
+    ))
+)
+assert len(_COMPOUND_ACK_XML_103) == 103, (
+    f"_COMPOUND_ACK_XML_103 must be 103 bytes, got {len(_COMPOUND_ACK_XML_103)}"
+)
+
+# 193-byte compound ACK for seq=4 (last chunk of segment 3, end-of-file scenario).
+FRAME_COMPOUND_ACK_193 = _make_compound_ack(seq=4, xml_payload=_COMPOUND_ACK_XML_173)
+assert len(FRAME_COMPOUND_ACK_193) == 193, (
+    f"FRAME_COMPOUND_ACK_193 must be 193 bytes, got {len(FRAME_COMPOUND_ACK_193)}"
+)
+
+# 123-byte compound ACK for seq=13 (mid-segment scenario, chunk 13 of segment 2).
+FRAME_COMPOUND_ACK_123 = _make_compound_ack(seq=13, xml_payload=_COMPOUND_ACK_XML_103)
+assert len(FRAME_COMPOUND_ACK_123) == 123, (
+    f"FRAME_COMPOUND_ACK_123 must be 123 bytes, got {len(FRAME_COMPOUND_ACK_123)}"
+)

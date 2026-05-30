@@ -103,6 +103,12 @@ CHANNEL_EOF_ACK  = b"\x02\x00\x00\x02"   # step 8 ONLY (different channel — Pi
 # CHANNEL_UPLOAD which is the *outbound* channel field.
 CHUNK_ACK_CHANNEL = b"\x00\x02\x03\x00"
 
+# Async broadcast channel (bytes [4:8] of inbound frames from the radio's GPS/NMEA engine).
+# Confirmed from live --debug trace (chunk-65-ack-mismatch, 2026-05-30): 00 02 0e 00.
+# Used in _read_chunk_ack to distinguish GPS broadcasts from end-of-segment markers —
+# both are non-ACK frames, but only the marker shares the upload ACK channel.
+BROADCAST_CHANNEL = b"\x00\x02\x0e\x00"
+
 # A genuine chunk ACK is always exactly 12 bytes (8-byte frame header + 4-byte payload).
 CHUNK_ACK_FRAME_LEN = 12
 

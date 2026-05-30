@@ -295,33 +295,110 @@ class SPRRadio:
     # within ~9 seconds rather than looping forever.
     _MAX_CONSECUTIVE_BROADCASTS = 3
 
+    def _classify_ep84_frame(self, raw: bytes) -> str:
+        """
+        Classify a frame read from EP 0x84 during the chunk upload loop.
+
+        Three live-confirmed frame shapes share the upload channel (00020300):
+
+          1. Plain ACK (12 bytes):
+               msg_type=0x0000  paylen=4  channel=00020300  ack_type=0x0010  ack_seq=N
+             → "ack"
+
+          2. Compound ACK (>12 bytes):
+               SAME 12-byte plain ACK prefix, then appended msg_type=0x0001 Succeeded XML.
+               Observed at end-of-file (193 B, seq=4) and mid-segment (123 B, seq=13).
+               The radio attaches a Succeeded notification to the next ACK it was going
+               to send anyway — the chunk IS acknowledged by the first 12 bytes.
+             → "compound_ack"  (caller extracts raw[:12] as the ACK, logs+discards the rest)
+
+          3. End-of-segment marker (137 bytes):
+               msg_type=0x0003  paylen=0  channel=00020300
+               + appended msg_type=0x0001 paylen=121 Succeeded XML
+               NO plain ACK prefix — the triggering chunk was NOT buffered.
+             → "segment_marker"  (caller sends CTRL_RESPONSE, rewinds, resends as seq=1)
+
+          4. GPS/NMEA broadcast (various sizes):
+               msg_type != 0x0000  AND  channel == 00020e00  (BROADCAST_CHANNEL)
+             → "broadcast"  (caller skips; implicit-ACK after timeout)
+
+        The critical discriminator between (2) and (3):
+          Compound ACK:      raw[0:2] == 0x0000   (plain ACK msg_type at prefix)
+          Segment marker:    raw[0:2] == 0x0003   (entirely different msg_type)
+
+        Prior bug: the classifier keyed on len != 12 for "non-ACK on upload channel",
+        which mis-classified compound ACKs (msg_type=0x0000, len=193) as segment markers,
+        causing an infinite rewind loop at the last chunk of the file.
+
+        Returns one of: "ack", "compound_ack", "segment_marker", "broadcast", "unknown".
+        """
+        if len(raw) < 8:
+            return "unknown"
+
+        msg_type = int.from_bytes(raw[0:2], "little")
+        paylen   = int.from_bytes(raw[2:4], "little")
+        channel  = raw[4:8]
+
+        # Plain chunk ACK: msg_type=0x0000, exactly 12 bytes, upload channel.
+        if (msg_type == 0x0000
+                and len(raw) == protocol.CHUNK_ACK_FRAME_LEN
+                and channel == protocol.CHUNK_ACK_CHANNEL):
+            return "ack"
+
+        # Compound ACK: starts with a valid plain-ACK prefix (msg_type=0x0000, paylen=4,
+        # ack_type=0x0010 at bytes [8:10]), but longer — Succeeded XML is appended.
+        # Observed live: 193 B (seq=4, last chunk) and 123 B (seq=13, mid-segment).
+        if (msg_type == 0x0000
+                and len(raw) > protocol.CHUNK_ACK_FRAME_LEN
+                and channel == protocol.CHUNK_ACK_CHANNEL
+                and paylen == 4                              # ACK payload is always 4 bytes
+                and len(raw) >= 10
+                and int.from_bytes(raw[8:10], "little") == protocol.MSG_DATA_CHUNK):
+            return "compound_ack"
+
+        # End-of-segment marker: msg_type=0x0003 on upload channel.
+        # Observed live at chunk 65 boundary (137 B): radio signals segment complete;
+        # triggering chunk was NOT buffered.
+        if msg_type == 0x0003 and channel == protocol.CHUNK_ACK_CHANNEL:
+            return "segment_marker"
+
+        # GPS/NMEA broadcast: any frame on the broadcast channel (00020e00).
+        if channel == protocol.BROADCAST_CHANNEL:
+            return "broadcast"
+
+        # Other non-ACK frame on a non-broadcast, non-upload channel — treat as broadcast
+        # for safety (skip and apply implicit-ACK logic).
+        return "broadcast"
+
     def _read_chunk_ack(self, seq: int, offset: int, timeout: int) -> tuple:
         """
         Read EP 0x84 until a genuine chunk ACK frame arrives, a broadcast was
         skipped and then a timeout follows, or an end-of-segment marker arrives.
 
-        Root cause context (chunk-65-ack-mismatch, layers 2 & 3, 2026-05-30):
+        Root cause context (chunk-65-ack-mismatch, layers 2 & 3 & 4, 2026-05-30):
           Layer 2 — GPS broadcasts: The radio's GPS-timer-driven broadcast fires on
           EP 0x84 at ~1 Hz.  When it fires at the moment a chunk ACK is due, the
           broadcast REPLACES the ACK — no ACK is ever sent for that chunk.
           Treatment: "broadcast seen, then timeout" = implicit ACK for the current chunk.
 
-          Layer 3 — Segment boundary: After exactly 64 chunks of 0x0010 data, the
-          radio does NOT send a plain ACK for the 65th chunk write.  Instead it sends a
-          structured 137-byte end-of-segment marker:
-            [0x0003, paylen=0, channel=00020300] + [0x0001, paylen=121, Succeeded XML]
-          The host MUST respond with CTRL_RESPONSE (0x0001 Succeeded, channel=03000002)
-          to reopen the data gate for segment 2.  The chunk that triggered the marker
-          was NOT buffered — it must be resent as seq=1.
+          Layer 3 — Segment boundary (0x0003 marker): After exactly 64 chunks of
+          0x0010 data, the radio sends a 137-byte end-of-segment marker with
+          msg_type=0x0003.  The host MUST respond with CTRL_RESPONSE and resend
+          the triggering chunk as seq=1 of the new segment.
 
-        Classification (confirmed from live --debug traces, 2026-05-30):
-          Genuine chunk ACK:        msg_type == 0x0000  AND  len == 12
-          End-of-segment marker:    msg_type != 0x0000  AND  channel == CHUNK_ACK_CHANNEL
-          Async GPS broadcast:      msg_type != 0x0000  AND  channel != CHUNK_ACK_CHANNEL
+          Layer 4 — Compound ACK (regression introduced by layer-3 fix):
+          The radio sometimes sends a 12-byte plain ACK with an appended Succeeded XML
+          in ONE bulk transfer (e.g. 193 B at the last chunk of the file, 123 B
+          mid-segment).  The prior classifier mis-classified these as segment_marker
+          because len > 12 AND channel == CHUNK_ACK_CHANNEL.  Fix: distinguish by
+          msg_type — compound ACK has 0x0000 prefix; segment marker has 0x0003 prefix.
 
-          The channel field (bytes [4:8]) is the key discriminator:
-            ACK channel / marker:  00 02 03 00  (CHUNK_ACK_CHANNEL)
-            NMEA GPS broadcast:    00 02 0e 00  (different — never matches ACK channel)
+        Classification (delegates to _classify_ep84_frame):
+          "ack"            — genuine 12-byte ACK; caller validates ack_type/ack_seq.
+          "compound_ack"   — ACK + Succeeded appended; extract raw[:12] as ACK,
+                             log Succeeded at DEBUG, continue normally.
+          "segment_marker" — 0x0003-prefix marker; caller sends CTRL_RESPONSE + rewinds.
+          "broadcast"      — GPS/NMEA or unknown unsolicited frame; skip/implicit-ACK.
 
         Returns:
           ("ack",      raw_12_bytes)    — genuine ACK; caller validates ack_type/ack_seq.
@@ -361,16 +438,17 @@ class SPRRadio:
                     seq, len(raw), raw[:64].hex(),
                 )
 
-            if len(raw) < 12:
+            if len(raw) < 8:
                 raise RuntimeError(
                     f"Short read on EP 0x84 at chunk {seq}: {len(raw)} B"
                 )
 
-            msg_type = int.from_bytes(raw[0:2], "little")
-            channel  = raw[4:8]
+            kind = self._classify_ep84_frame(raw)
 
-            if msg_type == 0x0000 and len(raw) == protocol.CHUNK_ACK_FRAME_LEN:
-                # Looks like a genuine chunk ACK — belt-and-suspenders channel check.
+            if kind == "ack":
+                # Belt-and-suspenders channel check (already verified in classifier,
+                # but flag unexpected routing for diagnostics).
+                channel = raw[4:8]
                 if channel != protocol.CHUNK_ACK_CHANNEL:
                     logger.warning(
                         "chunk %d: 12-byte type=0x0000 frame has unexpected channel %s "
@@ -379,13 +457,20 @@ class SPRRadio:
                     )
                 return ("ack", raw)
 
-            # Non-ACK frame — classify by channel.
-            if channel == protocol.CHUNK_ACK_CHANNEL:
-                # End-of-segment marker: radio signals segment complete on the upload
-                # channel (00020300).  Confirmed live: msg_type=0x0003 followed by
-                # embedded 0x0001 Succeeded XML, 137 bytes total.  This is NOT a GPS
-                # broadcast (those use channel 00020e00).  Caller must respond with
-                # CTRL_RESPONSE and resend this chunk as seq=1.
+            if kind == "compound_ack":
+                # The first 12 bytes are a valid plain ACK; the remainder is an
+                # appended Succeeded XML that the radio piggybacked onto this transfer.
+                # Extract only the ACK portion; log the Succeeded at DEBUG.
+                logger.debug(
+                    "chunk %d: compound ACK accepted (plain ACK + Succeeded XML appended, "
+                    "len=%d) — treating first 12 bytes as genuine ACK",
+                    seq, len(raw),
+                )
+                return ("ack", raw[:12])
+
+            if kind == "segment_marker":
+                msg_type = int.from_bytes(raw[0:2], "little")
+                channel  = raw[4:8]
                 logger.info(
                     "chunk %d: end-of-segment marker received "
                     "(type=0x%04x len=%d channel=%s) — segment boundary at seq=%d",
@@ -393,9 +478,11 @@ class SPRRadio:
                 )
                 return ("segment_marker", raw)
 
-            # Different channel → async broadcast (GPS/NMEA or other unsolicited frame).
+            # "broadcast" (or unknown mapped to broadcast): async unsolicited frame.
             broadcasts_skipped += 1
             last_broadcast = raw
+            msg_type = int.from_bytes(raw[0:2], "little") if len(raw) >= 2 else 0
+            channel  = raw[4:8] if len(raw) >= 8 else b"\x00" * 4
             logger.debug(
                 "chunk %d: skipping non-ACK frame on EP 0x84 "
                 "(type=0x%04x len=%d channel=%s)",
