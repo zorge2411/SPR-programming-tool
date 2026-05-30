@@ -2,30 +2,32 @@
 status: awaiting_human_verify
 trigger: "During a live 587 KB .hcpa upload, send_file() raises ACK mismatch at 44% (261504/586733): expected type=0x0010 seq=65, got type=0x0001 seq=121. Chunks 1–64 ACK normally; chunk 65 read returns a CTRL_RESPONSE Succeeded XML frame instead of a data-chunk ACK."
 created: 2026-05-30T00:00:00Z
-updated: 2026-05-30T05:30:00Z
+updated: 2026-05-30T07:00:00Z
 symptoms_prefilled: true
 ---
 
 ## Current Focus
 
-hypothesis: CONFIRMED (layer 3) — Segments are exactly 64 chunks each (64 * 4086 =
-  261,504 bytes). After chunk 64 ACKs cleanly (plain 12B), chunk 65's write triggers
-  a structured 137-byte end-of-segment marker from the radio (msg_type=0x0003 paylen=0
-  + msg_type=0x0001 paylen=121 Succeeded XML, all on CHUNK_ACK_CHANNEL=00020300).
-  This marker signals 'segment 1 complete; acknowledge before proceeding'. The host
-  MUST send CTRL_RESPONSE (0x0001 Succeeded, channel=03000002) to open segment 2,
-  then resend chunk 65 data as seq=1 (chunk 65 was NOT buffered by the radio — it
-  triggered the gate and was rejected without ACK).
-  The implicit-ACK path applied instead (broadcast filter misclassified the marker as
-  a GPS broadcast) and chunk 66 was sent as seq=66, getting ack_seq=0 back from the
-  radio in a confused segment-restart state.
-  Detection rule: msg_type!=0x0000 AND channel==CHUNK_ACK_CHANNEL(00020300) =
-  end-of-segment marker (vs GPS broadcast: channel!=CHUNK_ACK_CHANNEL).
-test: 51/51 pytest green (offline). Commit 85022b5.
-expecting: Chunks 1-64 ACK, INFO "segment boundary" log at chunk 65, CTRL_RESPONSE sent,
-  chunk 65 resent as seq=1 (offset 261504 RESTARTS), chunks 1-64 of segment 2 ACK,
-  second boundary marker at ~chunk 128 boundary (offset 523008), same protocol,
-  segment 3 (16 chunks) completes, EOF handshake, CLI prints "Upload complete: ... -> radio 046932."
+hypothesis: CONFIRMED (layer 4) — The layer-3 segment-restart fix (0x0003 marker
+  detection) introduced a regression: the classifier keyed on `msg_type == 0x0000 AND
+  len == 12` for plain ACK, then `channel == CHUNK_ACK_CHANNEL` for anything else.
+  This correctly caught the 0x0003 segment marker but also mis-caught compound ACKs
+  (msg_type=0x0000, len=193 or 123, channel=CHUNK_ACK_CHANNEL). Compound ACKs are
+  single bulk transfers that START with a valid 12-byte plain ACK prefix and have a
+  0x0001 Succeeded XML appended — the radio attaches a Succeeded notification to the
+  next ACK it sends (observed at the last chunk of the file AND mid-segment at chunk 13
+  of seg 2, so they are NOT deterministically tied to boundaries). The fix: classify
+  by msg_type PREFIX — compound_ack = 0x0000 prefix, segment_marker = 0x0003 prefix.
+  Implemented in _classify_ep84_frame() with precise field checks (msg_type, paylen,
+  ack_type fields). Compound ACK → extract raw[:12], log Succeeded at DEBUG, return
+  ("ack", raw[:12]). No CTRL_RESPONSE, no rewind, no infinite loop.
+test: 54/54 pytest green (51 original + 3 new: F3-u, F3-v, F3-w). Layer-3 tests
+  (F3-r, F3-s, F3-t) still pass — 0x0003 segment marker logic preserved.
+expecting: Segments 1→2→3 boundaries fire correctly (INFO "segment boundary" at each
+  64-chunk crossing). At chunk 4 of segment 3 (last data chunk, 2445 B), compound ACK
+  is accepted normally (DEBUG "compound ACK accepted, len=193"). Then EOF (0x0027) is
+  sent, EOF-ACK (0x0026) is read, terminal frame read. Stdout: "Upload complete:
+  Aktiv skabelon ... (586733 bytes) → radio 046932."
 next_action: AWAITING hardware verify — user to re-run upload with --debug and report
   whether upload completes 100% or fails at a new point.
 
@@ -135,29 +137,48 @@ started: First-ever live upload attempt. Never worked end-to-end.
   implication: The _read_chunk_ack filter can be updated to classify all non-ACK frames
   by channel, making the three cases unambiguous.
 
+- timestamp: 2026-05-30T07:00:00Z
+  checked: Live --debug trace with layer-3 segment-restart fix active (commit 85022b5)
+  found: Segment 1→2 boundary (chunk 65) fired correctly (INFO "segment boundary",
+  CTRL_RESPONSE sent, chunk 65 resent as seq=1). Segment 2→3 also fired correctly.
+  But at chunk 4 of segment 3 (2445 B, last chunk, 92% through), the radio sent a
+  193-byte response with msg_type=0x0000 prefix (plain ACK) + appended 0x0001 Succeeded
+  XML. The layer-3 classifier matched `channel==CHUNK_ACK_CHANNEL AND len!=12` and
+  returned "segment_marker" — incorrect. Driver sent CTRL_RESPONSE + rewound to seq=1,
+  radio responded with the SAME 193-byte compound ACK again → infinite rewind loop.
+  A 123-byte compound ACK was also observed at chunk 13 of segment 2 (mid-segment),
+  confirming compound ACKs are NOT deterministically tied to boundary positions.
+  implication: The layer-3 classifier was too broad. Two frame shapes share
+  CHUNK_ACK_CHANNEL AND len>12: (1) 0x0003-prefix segment marker (NO ACK prefix),
+  (2) 0x0000-prefix compound ACK (VALID ACK in first 12 bytes). Must discriminate
+  by msg_type at bytes [0:2], not by length alone.
+
 ## Resolution
 
-root_cause: TWO-LAYER problem:
+root_cause: THREE-LAYER problem:
   Layer 2 (GPS broadcasts, resolved): Radio's GPS-timer-driven broadcast fires on EP 0x84
   at ~1 Hz, replacing chunk ACKs. Implicit-ACK path handles this correctly.
-  Layer 3 (segment boundary, NEW): The 587 KB .hcpa upload crosses a 64-chunk segment
-  boundary. After exactly 64 chunks of 0x0010 data, the radio's response to the 65th
-  chunk write is a structured 137-byte end-of-segment marker: [0x0003 paylen=0 channel=00020300]
-  + [0x0001 paylen=121 Succeeded XML channel=00020300]. This is the radio's 'segment 1
-  complete' notification. The host MUST respond with CTRL_RESPONSE (0x0001 Succeeded,
-  channel=03000002) before segment 2 chunks will be accepted. The 65th chunk data was
-  NOT stored by the radio (it was rejected in favor of the gate notification) so it must
-  be resent as seq=1 of segment 2. The capture (23 KB file) never crossed a 64-chunk
-  boundary so this case was not observable there — 0x0003 frames are absent from the
-  capture entirely.
-fix: In _read_chunk_ack(), add third tri-state: ("segment_marker", raw_137_bytes).
-  Detection: msg_type != 0x0000 AND channel == CHUNK_ACK_CHANNEL (00020300) — this
-  distinguishes the marker from GPS broadcasts (different channel: 00020e00).
-  In send_file() chunk loop: when segment_marker returned, (1) send CTRL_RESPONSE
-  (Succeeded XML, 0x0001, channel=03000002), (2) DO NOT advance sent/seq/file position,
-  (3) reset seq=1 for segment 2. The chunk that triggered the marker is re-read from
-  the file (using f.seek() or retained in a variable) and resent as seq=1.
-  GPS broadcast implicit-ACK path is PRESERVED unchanged.
-verification: 51/51 pytest green (3 new tests: F3-r, F3-s, F3-t). Hardware verify pending.
-  Commit 85022b5: fix(usb): handle end-of-segment marker at 64-chunk boundary.
-files_changed: [spr_tool/usb_driver.py, tests/fixtures.py, tests/test_usb_driver.py]
+  Layer 3 (segment boundary, resolved): The 587 KB .hcpa upload crosses a 64-chunk
+  segment boundary. After exactly 64 chunks of 0x0010 data, the radio sends a 137-byte
+  end-of-segment marker: [0x0003 paylen=0 channel=00020300] + [0x0001 paylen=121 Succeeded
+  XML]. Resolved by detecting msg_type=0x0003 + CHUNK_ACK_CHANNEL, sending CTRL_RESPONSE,
+  rewinding file, resending as seq=1. Commits 85022b5 (layer-3 fix).
+  Layer 4 (compound ACK regression, NEW): The layer-3 classifier was too broad: it
+  matched any frame with `msg_type==0x0000 AND len!=12 AND channel==CHUNK_ACK_CHANNEL`
+  as a segment_marker. Compound ACKs (msg_type=0x0000 prefix + len>12 + Succeeded XML
+  appended) were mis-classified as segment_markers, triggering infinite rewind loops.
+  Compound ACKs observed at: (a) chunk 4 of segment 3 (193 B, last chunk of file),
+  (b) chunk 13 of segment 2 (123 B, mid-segment asynchronous). The radio attaches
+  Succeeded XML to whatever ACK it sends next — not deterministically tied to boundaries.
+fix: Replaced the binary classifier with _classify_ep84_frame() which distinguishes by
+  msg_type PREFIX at bytes [0:2]:
+    0x0000 + len==12   → "ack"
+    0x0000 + len>12 + paylen==4 + ack_type==0x0010  → "compound_ack" (extract raw[:12])
+    0x0003             → "segment_marker" (rewind + CTRL_RESPONSE)
+    BROADCAST_CHANNEL  → "broadcast" (skip + implicit-ACK)
+  Added protocol.BROADCAST_CHANNEL = b"\x00\x02\x0e\x00" constant.
+  Added FRAME_COMPOUND_ACK_193 and FRAME_COMPOUND_ACK_123 fixtures in tests/fixtures.py.
+verification: 54/54 pytest green (51 original + 3 new: F3-u, F3-v, F3-w).
+  Layer-3 tests (F3-r, F3-s, F3-t) still pass.
+  Hardware verify pending.
+files_changed: [spr_tool/usb_driver.py, spr_tool/protocol.py, tests/fixtures.py, tests/test_usb_driver.py, .planning/debug/chunk-65-ack-mismatch.md]
