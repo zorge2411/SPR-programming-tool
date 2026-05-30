@@ -2,25 +2,32 @@
 status: awaiting_human_verify
 trigger: "During a live 587 KB .hcpa upload, send_file() raises ACK mismatch at 44% (261504/586733): expected type=0x0010 seq=65, got type=0x0001 seq=121. Chunks 1–64 ACK normally; chunk 65 read returns a CTRL_RESPONSE Succeeded XML frame instead of a data-chunk ACK."
 created: 2026-05-30T00:00:00Z
-updated: 2026-05-30T04:00:00Z
+updated: 2026-05-30T05:30:00Z
 symptoms_prefilled: true
 ---
 
 ## Current Focus
 
-hypothesis: CONFIRMED (layer 2) — When the radio's GPS-timer-driven broadcast fires
-  at the exact moment a chunk ACK is due, the broadcast REPLACES the ACK entirely;
-  the ACK is never sent for that chunk. The broadcast filter (commit 2ee574c) correctly
-  skipped the broadcast but then hung waiting for an ACK that never came, timing out
-  after 3 s. Fix: _read_chunk_ack() returns a tri-state tuple ("ack"|"implicit", raw);
-  if one or more broadcasts were skipped and a timeout follows, treat as implicit ACK
-  for the current chunk and continue. Safety cap: 3 consecutive non-ACK frames raises
-  immediately (protects against H-ALT-2 where radio expects host action between
-  broadcasts).
-test: 48/48 pytest green (offline). Hardware verify pending.
-expecting: spr-tool --debug upload completes 100%, with INFO-level "implicit ACK after
-  broadcast preemption" log lines at affected chunks (e.g. chunk 51).
-next_action: AWAITING hardware verify — user to re-run upload and report outcome.
+hypothesis: CONFIRMED (layer 3) — Segments are exactly 64 chunks each (64 * 4086 =
+  261,504 bytes). After chunk 64 ACKs cleanly (plain 12B), chunk 65's write triggers
+  a structured 137-byte end-of-segment marker from the radio (msg_type=0x0003 paylen=0
+  + msg_type=0x0001 paylen=121 Succeeded XML, all on CHUNK_ACK_CHANNEL=00020300).
+  This marker signals 'segment 1 complete; acknowledge before proceeding'. The host
+  MUST send CTRL_RESPONSE (0x0001 Succeeded, channel=03000002) to open segment 2,
+  then resend chunk 65 data as seq=1 (chunk 65 was NOT buffered by the radio — it
+  triggered the gate and was rejected without ACK).
+  The implicit-ACK path applied instead (broadcast filter misclassified the marker as
+  a GPS broadcast) and chunk 66 was sent as seq=66, getting ack_seq=0 back from the
+  radio in a confused segment-restart state.
+  Detection rule: msg_type!=0x0000 AND channel==CHUNK_ACK_CHANNEL(00020300) =
+  end-of-segment marker (vs GPS broadcast: channel!=CHUNK_ACK_CHANNEL).
+test: 51/51 pytest green (offline). Commit 85022b5.
+expecting: Chunks 1-64 ACK, INFO "segment boundary" log at chunk 65, CTRL_RESPONSE sent,
+  chunk 65 resent as seq=1 (offset 261504 RESTARTS), chunks 1-64 of segment 2 ACK,
+  second boundary marker at ~chunk 128 boundary (offset 523008), same protocol,
+  segment 3 (16 chunks) completes, EOF handshake, CLI prints "Upload complete: ... -> radio 046932."
+next_action: AWAITING hardware verify — user to re-run upload with --debug and report
+  whether upload completes 100% or fails at a new point.
 
 ## Symptoms
 
@@ -83,9 +90,74 @@ started: First-ever live upload attempt. Never worked end-to-end.
   found: Chunks 1-50 returned clean 12-byte ACKs, all <50 ms. Chunk 51 write followed by a 123-byte BRMC NMEA broadcast (msg_type=0x0031) on EP 0x84 — filter correctly logged "skipping non-ACK frame". Follow-up read for chunk 51 ACK timed out after 3 s (way beyond normal <50 ms ACK latency). Radio was NOT going to send a chunk 51 ACK; the broadcast replaced it. Offset math confirms: 50 chunks × 4086 bytes = 204,300 bytes = "offset=204300" in error → consistent. Broadcast payload contains radio serial "46932" + BRMC GPS sentence (Vejle, Denmark coords ~55°N 8°E).
   implication: The broadcast filter is correct and necessary, but insufficient. When a broadcast fires instead of a chunk ACK, NO ACK ever follows. The host must treat "broadcast seen then timeout" as an implicit ACK. This retroactively explains ALL prior failures (chunk 65/0x0001, chunk 34/0x0b34, chunk 10/0x0b67): each was a broadcast arriving at a ~1 Hz GPS timer tick coinciding with that chunk's ACK slot.
 
+- timestamp: 2026-05-30T05:00:00Z
+  checked: Live --debug trace with implicit-ACK fix (post-commit 2ee574c+fbbd1ae), chunks 64-66
+  found: Chunks 1-64 returned clean plain 12-byte ACKs (ack_seq=N for N=1..64). Chunk 65 write
+  triggered a 137-byte response: [03 00 00 00 00 02 03 00][01 00 79 00 00 02 03 00][121-byte Succeeded XML].
+  Broadcast filter classified it as non-ACK (type=0x0003 != 0x0000), applied implicit-ACK.
+  Chunk 66 write (seq=66, 0x0010) returned ack_seq=0 → RuntimeError ACK mismatch at 45%.
+  implication: 64-chunk segment boundary confirmed. End-of-segment marker is msg_type=0x0003
+  on channel 00020300 (same as ACK channel, NOT the NMEA channel 00020e00). Implicit-ACK was
+  wrong here — the marker requires an explicit host response (CTRL_RESPONSE Succeeded) before
+  segment 2 chunks will be accepted. Chunk 65 data must be resent as seq=1.
+
+- timestamp: 2026-05-30T05:00:00Z
+  checked: spr_prog_capture.json — searched all 1732 frames for msg_type=0x0003
+  found: ZERO occurrences of msg_type=0x0003 in the capture. The capture used a 23 KB file
+  with only 6 chunks in segment 1 — never crossing the 64-chunk boundary. The 0x0003 frame
+  type only appears in our 587 KB upload where segment boundaries ARE crossed.
+  Also confirmed: the compound ACK in the capture (frame 1121, 116 bytes) has a DIFFERENT
+  structure from our 137-byte marker: capture = [0x0000 outer][ack_type=0x0010][ack_seq=6]
+  [0x0001 Succeeded]. The 116-byte compound ACK INCLUDES a plain ACK prefix (ack_seq=6 confirms
+  chunk 6 received). Our 137-byte marker has NO plain ACK prefix — chunk 65 was rejected.
+  implication: The 64-chunk boundary protocol is not visible in the capture at all. The
+  detection and response logic must be inferred from the live trace alone.
+
+- timestamp: 2026-05-30T05:00:00Z
+  checked: spr_prog_capture.json segment transitions (frames 1121→1123, 1125→1127)
+  found: After the compound ACK (116B) for the last chunk of segment 0x0010 (frame 1121), the
+  host sends the FIRST chunk of segment 0x0011 DIRECTLY (frame 1123) with no intermediate
+  frame. No CTRL_RESPONSE or other gate frame between segments in the capture. The captured
+  file's segments are FILE-CONTENT-DETERMINED (short 6-chunk, 1-chunk, 1-chunk), not 64-chunk
+  hardware limits.
+  implication: For the large file, the host response to the 137B marker (CTRL_RESPONSE) must
+  be inferred from analogy with the initial handshake (step 5), not from segment transitions in
+  the capture. The closest protocol parallel is: radio sends completion notification → host
+  sends Succeeded XML to acknowledge → data stream reopens.
+
+- timestamp: 2026-05-30T05:00:00Z
+  checked: Channel field as discriminator between GPS broadcast and segment marker
+  found: NMEA GPS broadcast: msg_type=0x0031, channel=00020e00 (bytes [4:8]).
+  End-of-segment marker: msg_type=0x0003, channel=00020300 (bytes [4:8]).
+  CHUNK_ACK_CHANNEL = 00020300. These channels are DIFFERENT.
+  Detection rule: non-ACK frame with channel==CHUNK_ACK_CHANNEL = segment marker.
+  Non-ACK frame with channel!=CHUNK_ACK_CHANNEL = GPS broadcast (skip/implicit-ACK).
+  implication: The _read_chunk_ack filter can be updated to classify all non-ACK frames
+  by channel, making the three cases unambiguous.
+
 ## Resolution
 
-root_cause: Radio's GPS-timer-driven broadcast scheduler fires on EP 0x84 during upload at ~1 Hz. When the broadcast fires at the moment a chunk ACK is due, the broadcast REPLACES the ACK — the chunk ACK is never sent. Layer 1 fix (broadcast filter, commit 2ee574c) correctly identified and skipped the broadcast but then hung waiting for an ACK that never arrived, timing out after 3 s. This is confirmed by the live trace for chunk 51: 50 clean sub-50 ms ACKs, then a 123-byte BRMC NMEA broadcast at chunk 51, then 3 s silence. The underlying radio firmware treats broadcast emission as satisfying the ACK obligation for the current chunk.
-fix: _read_chunk_ack() changed to return tuple[str, bytes|None]: ("ack", raw_12_bytes) for genuine ACK, or ("implicit", last_broadcast_bytes) when broadcasts were skipped and a timeout follows (radio silent — implicit ACK). send_file() handles both statuses: "ack" → validate ack_type/ack_seq as before; "implicit" → log at INFO "chunk N: implicit ACK after broadcast preemption", skip validation, continue to next chunk. Safety cap of MAX_CONSECUTIVE_BROADCASTS=3 raises RuntimeError with "consecutive non-ACK frames" if the radio floods non-ACK frames (protects against H-ALT-2). True timeout (no frames seen at all) still raises immediately as before.
-verification: 48/48 pytest green. Hardware verify pending (see checkpoint).
-files_changed: [spr_tool/usb_driver.py, tests/test_usb_driver.py]
+root_cause: TWO-LAYER problem:
+  Layer 2 (GPS broadcasts, resolved): Radio's GPS-timer-driven broadcast fires on EP 0x84
+  at ~1 Hz, replacing chunk ACKs. Implicit-ACK path handles this correctly.
+  Layer 3 (segment boundary, NEW): The 587 KB .hcpa upload crosses a 64-chunk segment
+  boundary. After exactly 64 chunks of 0x0010 data, the radio's response to the 65th
+  chunk write is a structured 137-byte end-of-segment marker: [0x0003 paylen=0 channel=00020300]
+  + [0x0001 paylen=121 Succeeded XML channel=00020300]. This is the radio's 'segment 1
+  complete' notification. The host MUST respond with CTRL_RESPONSE (0x0001 Succeeded,
+  channel=03000002) before segment 2 chunks will be accepted. The 65th chunk data was
+  NOT stored by the radio (it was rejected in favor of the gate notification) so it must
+  be resent as seq=1 of segment 2. The capture (23 KB file) never crossed a 64-chunk
+  boundary so this case was not observable there — 0x0003 frames are absent from the
+  capture entirely.
+fix: In _read_chunk_ack(), add third tri-state: ("segment_marker", raw_137_bytes).
+  Detection: msg_type != 0x0000 AND channel == CHUNK_ACK_CHANNEL (00020300) — this
+  distinguishes the marker from GPS broadcasts (different channel: 00020e00).
+  In send_file() chunk loop: when segment_marker returned, (1) send CTRL_RESPONSE
+  (Succeeded XML, 0x0001, channel=03000002), (2) DO NOT advance sent/seq/file position,
+  (3) reset seq=1 for segment 2. The chunk that triggered the marker is re-read from
+  the file (using f.seek() or retained in a variable) and resent as seq=1.
+  GPS broadcast implicit-ACK path is PRESERVED unchanged.
+verification: 51/51 pytest green (3 new tests: F3-r, F3-s, F3-t). Hardware verify pending.
+  Commit 85022b5: fix(usb): handle end-of-segment marker at 64-chunk boundary.
+files_changed: [spr_tool/usb_driver.py, tests/fixtures.py, tests/test_usb_driver.py]
