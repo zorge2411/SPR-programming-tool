@@ -193,6 +193,69 @@ def test_missing_eof_succeeded_raises(mock_radio):
         radio._check_eof_response(non_succeeded)
 
 
+def test_compound_ack_split_across_reads(mock_radio, tmp_path):
+    """
+    F3-n: Split compound ACK — plain 12-byte ACK followed by a separate Succeeded
+    frame in the next bulk transfer — must NOT raise and must not corrupt seq.
+
+    Models the real WinUSB behaviour where the end-of-segment compound ACK arrives
+    as two distinct dev.read() calls:
+      read 1 → 12-byte plain ACK for chunk 1 (seq=1)
+      read 2 → Succeeded XML frame (segment marker, drained by _drain_segment_marker)
+      read 3 → 12-byte plain ACK for chunk 2 (seq=2)  [normal chunk]
+      read 4 → timeout (no stale frame after chunk 2)
+
+    send_file() must complete without raising and call on_progress twice.
+    """
+    file_data = b"\xAB" * (protocol.CHUNK_DATA_SIZE * 2)
+    dummy_file = tmp_path / "firmware.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    # Build a Succeeded XML frame as the radio would send it (outer + inner header + XML)
+    # Matches the shape of FRAME_1136_SUCCEEDED: outer-8 + inner-8 + SUCCEEDED_XML
+    succeeded_frame = (
+        bytes.fromhex("0000000000020300")  # outer 8-byte header
+        + bytes.fromhex("0100600000020300")  # inner frame header (msg=0x0001, paylen=96)
+        + SUCCEEDED_XML
+    )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,       # auth response (step 1)
+        _DUMMY_RESPONSE,       # status response (step 2)
+        _DUMMY_RESPONSE,       # upload_cmd role response (step 3)
+        _plain_ack(1),         # ACK for chunk 1 — plain 12 bytes (split delivery)
+        succeeded_frame,       # stale end-of-segment Succeeded — must be drained
+        _plain_ack(2),         # ACK for chunk 2 — normal plain ACK
+        None,                  # drain read for chunk 2 → timeout (no stale frame)
+        FRAME_1136_SUCCEEDED,  # post-EOF Succeeded (step 7)
+        FRAME_1145_FINAL,      # terminal ack (step 8)
+    ])
+
+    progress_calls = []
+
+    def on_progress(sent, total):
+        progress_calls.append((sent, total))
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file), on_progress=on_progress)
+
+    assert result is None
+    assert len(progress_calls) == 2
+    assert progress_calls[0] == (protocol.CHUNK_DATA_SIZE, len(file_data))
+    assert progress_calls[1] == (len(file_data), len(file_data))
+
+
 def test_send_file_happy_path(mock_radio, tmp_path):
     """
     F3-m (offline): Full send_file() happy path with mock radio.
@@ -201,7 +264,9 @@ def test_send_file_happy_path(mock_radio, tmp_path):
       - auth response
       - status response
       - upload_cmd role response
-      - one plain 12-byte ACK per data chunk
+      - one plain 12-byte ACK per data chunk, each followed by a None sentinel
+        (None causes mock to raise USBTimeoutError, simulating the drain read
+        finding no stale Succeeded frame — the normal case for non-boundary chunks)
       - post-EOF Succeeded response (FRAME_1136_SUCCEEDED)
       - terminal 8-byte response (FRAME_1145_FINAL)
     Asserts send_file() returns None and on_progress is called once per chunk.
@@ -227,7 +292,9 @@ def test_send_file_happy_path(mock_radio, tmp_path):
         _DUMMY_RESPONSE,          # status response (step 2)
         _DUMMY_RESPONSE,          # upload_cmd role response (step 3)
         _plain_ack(1),            # ACK for chunk 1
+        None,                     # drain read for chunk 1 → timeout (no stale frame)
         _plain_ack(2),            # ACK for chunk 2
+        None,                     # drain read for chunk 2 → timeout (no stale frame)
         FRAME_1136_SUCCEEDED,     # post-EOF Succeeded (step 7)
         FRAME_1145_FINAL,         # terminal ack (step 8)
     ])

@@ -78,14 +78,19 @@ def mock_radio(frame_599_response, frame_605_status):
     )
     device.write.side_effect = lambda endpoint, data, timeout=None: len(data)
     
-    # We maintain a list of responses to return on consecutive read calls
+    # We maintain a list of responses to return on consecutive read calls.
+    # A None sentinel in the queue causes the mock to raise USBTimeoutError,
+    # which lets tests simulate a drain read that finds no waiting frame.
     read_queue = [frame_599_response, frame_605_status]
-    
+
     def mock_read(endpoint, size, timeout=None):
         if not read_queue:
             raise usb.core.USBTimeoutError("[Errno 110] Operation timed out")
-        return read_queue.pop(0)
-        
+        item = read_queue.pop(0)
+        if item is None:
+            raise usb.core.USBTimeoutError("[Errno 110] Operation timed out")
+        return item
+
     device.read.side_effect = mock_read
     device._read_queue = read_queue  # Expose to individual tests to let them override/seed
     

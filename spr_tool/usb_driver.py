@@ -288,6 +288,51 @@ class SPRRadio:
     # Main upload method: 10-step byte-confirmed sequence (D-04/D-05/D-06/D-09)
     # ------------------------------------------------------------------
 
+    def _drain_segment_marker(self, step: str) -> None:
+        """
+        Drain a stale end-of-segment Succeeded XML frame from EP 0x84, if present.
+
+        On real WinUSB hardware the radio sends the end-of-segment compound ACK as
+        two separate USB bulk transfers:
+          1. The plain 12-byte chunk ACK (consumed by the normal ACK read).
+          2. A Succeeded XML frame signalling segment complete.
+
+        In the capture (23 KB file, non-WinUSB) both arrived as a single 116-byte
+        transfer and is_compound_ack() handled them together.  On Windows the HCD
+        delivers them as distinct transfers, leaving the Succeeded frame in the
+        endpoint buffer where it would be misread as the next chunk's ACK.
+
+        This helper performs a short-timeout (200 ms) read after every plain-ACK.
+        If a Succeeded frame arrives, it is silently discarded.  If the read times
+        out — which is the normal case for all non-boundary chunks — the exception
+        is caught and the method returns normally.  Any other non-Succeeded response
+        content (real data) is put back conceptually by raising RuntimeError so the
+        caller can surface the unexpected frame.
+        """
+        try:
+            raw = bytes(self.dev.read(protocol.EP_SPR_IN, 65536, timeout=200))
+        except usb.core.USBTimeoutError:
+            # No stale frame waiting — normal for all non-segment-boundary chunks.
+            return
+        except usb.core.USBError as e:
+            raise RuntimeError(f"{step}: USB error draining segment marker: {e}") from e
+
+        if protocol.is_succeeded_response(raw):
+            logger.debug(
+                "%s: drained end-of-segment Succeeded frame (%d B) — continuing",
+                step, len(raw),
+            )
+            return
+
+        # Something unexpected arrived that is NOT a Succeeded frame and NOT a
+        # timeout.  This should not happen in normal operation; raise so the caller
+        # sees the unexpected bytes rather than silently discarding them.
+        unk_type = struct.unpack_from("<H", raw, 8)[0] if len(raw) >= 10 else -1
+        raise RuntimeError(
+            f"{step}: unexpected frame (type=0x{unk_type:04x}, len={len(raw)}) "
+            f"while draining segment marker"
+        )
+
     def send_file(self, file_path: str, on_progress=None) -> None:
         """
         Execute the complete 10-step upload sequence for the .hcpa file.
@@ -353,13 +398,22 @@ class SPRRadio:
                     )
                 ack_type = struct.unpack_from("<H", raw, 8)[0]
                 ack_seq = struct.unpack_from("<H", raw, 10)[0]
-                # len(raw) > 12 => compound (end-of-segment) ACK — accepted, not an error
+                # len(raw) > 12 => single-transfer compound ACK — accepted, not an error.
+                # If ack arrived as a plain 12-byte transfer followed by a separate
+                # Succeeded transfer (split delivery on WinUSB), drain the stale
+                # Succeeded frame now so it does not pollute the next ACK read.
                 if ack_type != protocol.MSG_DATA_CHUNK or ack_seq != seq:
                     pct = int(sent / total * 100) if total else 0
                     raise RuntimeError(
                         f"ACK mismatch at {pct}% ({sent}/{total}): expected "
                         f"type=0x{protocol.MSG_DATA_CHUNK:04x} seq={seq}, "
                         f"got type=0x{ack_type:04x} seq={ack_seq}"
+                    )
+                # Drain any split end-of-segment Succeeded that arrived as a
+                # separate bulk transfer (H-FIX-A: 200 ms short-timeout read).
+                if len(raw) == 12:
+                    self._drain_segment_marker(
+                        f"DATA_CHUNK drain seq={seq} offset={sent}"
                     )
                 sent += len(chunk)
                 if on_progress:
