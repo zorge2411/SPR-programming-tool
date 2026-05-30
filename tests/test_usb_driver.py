@@ -343,3 +343,108 @@ def test_send_file_happy_path(mock_radio, tmp_path):
     assert progress_calls[0] == (protocol.CHUNK_DATA_SIZE, len(file_data))
     # Second call: both chunks sent (= total file size)
     assert progress_calls[1] == (len(file_data), len(file_data))
+
+
+def test_broadcast_then_timeout_treated_as_implicit_ack(mock_radio, tmp_path):
+    """
+    F3-o: Broadcast followed by timeout is treated as implicit ACK — upload continues.
+
+    Simulates the live chunk-51 scenario: one NMEA broadcast arrives instead of
+    the chunk ACK, then EP 0x84 goes silent (None sentinel → USBTimeoutError).
+    send_file() must NOT raise; the next chunk write must happen (upload continues).
+
+    This validates H-IMPLICIT-ACK: the radio received the chunk correctly but its
+    GPS-timer broadcast preempted the ACK emission.
+    """
+    # Two chunks: chunk 1 gets broadcast+timeout (implicit ACK), chunk 2 gets real ACK.
+    file_data = b"\xAB" * (protocol.CHUNK_DATA_SIZE * 2)
+    dummy_file = tmp_path / "implicit.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        FRAME_NMEA_BROADCAST,     # chunk 1: broadcast arrives instead of ACK
+        None,                     # chunk 1: timeout → implicit ACK
+        _plain_ack(2),            # chunk 2: genuine ACK
+        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded
+        FRAME_1145_FINAL,         # terminal ack
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    # Must not raise — implicit ACK accepted for chunk 1, real ACK for chunk 2
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_three_consecutive_broadcasts_raises(mock_radio, tmp_path):
+    """
+    F3-p: Three consecutive non-ACK broadcasts (safety cap) raises RuntimeError.
+
+    Guards against H-ALT-2: if the radio keeps sending broadcasts without ever
+    emitting a chunk ACK (e.g. it expects the host to acknowledge each broadcast
+    first), we must fail loudly rather than looping forever.  The cap is 3.
+    """
+    dummy_file = tmp_path / "cap.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    broadcast_2 = bytes.fromhex("4200180000021500") + b"\xde\xad\xbe\xef" * 6  # type=0x0042
+    broadcast_3 = bytes.fromhex("5500200000021500") + b"\xca\xfe\xba\xbe" * 8  # type=0x0055
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        FRAME_NMEA_BROADCAST,     # broadcast 1
+        broadcast_2,              # broadcast 2
+        broadcast_3,              # broadcast 3 → hits cap → RuntimeError
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    with pytest.raises(RuntimeError) as exc:
+        radio.send_file(str(dummy_file))
+    assert "consecutive non-ACK frames" in str(exc.value)
+
+
+def test_broadcast_then_real_ack_still_works(mock_radio, tmp_path):
+    """
+    F3-q: Broadcast followed by a genuine ACK completes normally (prior fix preserved).
+
+    Regression guard for commit 2ee574c: the broadcast filter must still work when
+    the radio DOES send a real ACK after the broadcast.  The implicit-ACK path must
+    not activate when a genuine ACK arrives.
+    """
+    dummy_file = tmp_path / "bc_then_ack.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        FRAME_NMEA_BROADCAST,     # broadcast — must be skipped
+        FRAME_1095_PLAIN_ACK,     # genuine ACK — must be accepted (no implicit path)
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None

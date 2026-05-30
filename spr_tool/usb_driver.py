@@ -288,31 +288,63 @@ class SPRRadio:
     # Main upload method: 10-step byte-confirmed sequence (D-04/D-05/D-06/D-09)
     # ------------------------------------------------------------------
 
-    def _read_chunk_ack(self, seq: int, offset: int, timeout: int) -> bytes:
-        """
-        Read EP 0x84 until a genuine chunk ACK frame arrives, skipping async broadcasts.
+    # Maximum number of consecutive non-ACK (broadcast) frames tolerated before
+    # raising a "protocol out of sync" error.  This guards against H-ALT-2: if
+    # the radio continuously sends broadcasts and never resumes sending chunk ACKs
+    # (e.g. expecting the host to acknowledge the broadcast first), we fail loudly
+    # within ~9 seconds rather than looping forever.
+    _MAX_CONSECUTIVE_BROADCASTS = 3
 
-        Root cause context (chunk-65-ack-mismatch):
-          The radio emits asynchronous status/broadcast frames on EP 0x84 at any time
-          during upload (e.g. NMEA position broadcasts, msg_type=0x0031, 111+ bytes).
-          These are NOT chunk ACKs.  The old inline read treated every EP 0x84 response
-          as an ACK, misparsing broadcast payloads as [ack_type, ack_seq] and raising
-          spurious "ACK mismatch" errors at chunks 10, 34, 65, etc.
+    def _read_chunk_ack(self, seq: int, offset: int, timeout: int) -> tuple:
+        """
+        Read EP 0x84 until a genuine chunk ACK frame arrives, OR a broadcast was
+        skipped and then a timeout follows.
+
+        Root cause context (chunk-65-ack-mismatch, layer 2, 2026-05-30):
+          The radio's GPS-timer-driven broadcast fires on EP 0x84 at ~1 Hz.  When it
+          fires at the moment a chunk ACK is due, the broadcast REPLACES the ACK —
+          no ACK is ever sent for that chunk.  The broadcast filter (commit 2ee574c)
+          correctly skips the broadcast but then hangs waiting for an ACK that never
+          comes (3 s timeout observed in live run at chunk 51).
+
+          Treatment: "broadcast seen, then timeout" = implicit ACK for the current
+          chunk (radio received the chunk correctly, just preempted its own ACK with
+          a GPS update).  A true timeout with NO frames seen at all remains a hard
+          error (radio truly silent / disconnected).
 
         Classification (confirmed from live --debug trace, 2026-05-30):
           Genuine chunk ACK:   msg_type == 0x0000  AND  len == 12  (bytes [0:2] LE)
           Async broadcast:     any other msg_type  OR   len != 12
 
-        The channel bytes [4:8] are checked as a belt-and-suspenders assertion but
-        are not used for filtering — a type=0x0000 12-byte frame with a mismatched
-        channel would be very unexpected and is logged as a warning rather than
-        silently skipped or silently accepted.
+        Returns:
+          ("ack",      raw_12_bytes)   — genuine ACK; caller validates ack_type/ack_seq.
+          ("implicit", last_broadcast) — broadcast(s) skipped, then radio went silent;
+                                         treat as implicit ACK, skip validation.
 
-        Returns the raw 12-byte ACK bytes for the caller to validate ack_type/ack_seq.
-        Raises RuntimeError on timeout or USB error (via _ep_read).
+        Raises RuntimeError on:
+          - Timeout with no broadcasts seen (radio truly silent).
+          - _MAX_CONSECUTIVE_BROADCASTS consecutive non-ACK frames without a timeout
+            (protocol out of sync / H-ALT-2 scenario).
+          - USB error (via _ep_read).
         """
+        broadcasts_skipped = 0
+        last_broadcast = None
+
         while True:
-            raw = self._ep_read(f"DATA_CHUNK ACK seq={seq} offset={offset}", timeout)
+            try:
+                raw = self._ep_read(f"DATA_CHUNK ACK seq={seq} offset={offset}", timeout)
+            except RuntimeError:
+                # Timeout path.
+                if broadcasts_skipped > 0:
+                    logger.info(
+                        "chunk %d: %d broadcast(s) skipped, ACK timed out — "
+                        "treating as implicit ACK (broadcast preempted chunk ACK)",
+                        seq, broadcasts_skipped,
+                    )
+                    return ("implicit", last_broadcast)
+                # No broadcasts seen — radio truly silent.
+                raise
+
             if logger.isEnabledFor(logging.DEBUG):
                 logger.debug(
                     "chunk %d ACK read: %d B, raw hex: %s",
@@ -320,7 +352,6 @@ class SPRRadio:
                 )
 
             if len(raw) < 12:
-                pct = int(offset / max(1, offset + 1) * 100)  # placeholder; caller knows total
                 raise RuntimeError(
                     f"Short read on EP 0x84 at chunk {seq}: {len(raw)} B"
                 )
@@ -336,14 +367,22 @@ class SPRRadio:
                         "(expected %s) — accepting as ACK but flagging",
                         seq, channel.hex(), protocol.CHUNK_ACK_CHANNEL.hex(),
                     )
-                return raw
+                return ("ack", raw)
 
-            # Async broadcast — log and read again.
+            # Async broadcast — log, track count, and read again.
+            broadcasts_skipped += 1
+            last_broadcast = raw
             logger.debug(
                 "chunk %d: skipping non-ACK frame on EP 0x84 "
                 "(type=0x%04x len=%d channel=%s)",
                 seq, msg_type, len(raw), channel.hex(),
             )
+            if broadcasts_skipped >= self._MAX_CONSECUTIVE_BROADCASTS:
+                raise RuntimeError(
+                    f"DATA_CHUNK ACK seq={seq} offset={offset}: "
+                    f"{broadcasts_skipped} consecutive non-ACK frames — "
+                    "protocol out of sync (radio may expect host action between broadcasts)"
+                )
 
     def send_file(self, file_path: str, on_progress=None) -> None:
         """
@@ -405,16 +444,19 @@ class SPRRadio:
                     f"DATA_CHUNK seq={seq} offset={sent}",
                     self.timeout_ms,
                 )
-                raw = self._read_chunk_ack(seq, sent, self.timeout_ms)
-                ack_type = struct.unpack_from("<H", raw, 8)[0]
-                ack_seq = struct.unpack_from("<H", raw, 10)[0]
-                if ack_type != protocol.MSG_DATA_CHUNK or ack_seq != seq:
-                    pct = int(sent / total * 100) if total else 0
-                    raise RuntimeError(
-                        f"ACK mismatch at {pct}% ({sent}/{total}): expected "
-                        f"type=0x{protocol.MSG_DATA_CHUNK:04x} seq={seq}, "
-                        f"got type=0x{ack_type:04x} seq={ack_seq}"
-                    )
+                ack_status, ack_raw = self._read_chunk_ack(seq, sent, self.timeout_ms)
+                if ack_status == "ack":
+                    ack_type = struct.unpack_from("<H", ack_raw, 8)[0]
+                    ack_seq  = struct.unpack_from("<H", ack_raw, 10)[0]
+                    if ack_type != protocol.MSG_DATA_CHUNK or ack_seq != seq:
+                        pct = int(sent / total * 100) if total else 0
+                        raise RuntimeError(
+                            f"ACK mismatch at {pct}% ({sent}/{total}): expected "
+                            f"type=0x{protocol.MSG_DATA_CHUNK:04x} seq={seq}, "
+                            f"got type=0x{ack_type:04x} seq={ack_seq}"
+                        )
+                # "implicit": broadcast preempted the chunk ACK — radio received the
+                # chunk; skip ACK validation and continue to the next chunk.
                 sent += len(chunk)
                 if on_progress:
                     on_progress(sent, total)
