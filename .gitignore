@@ -28,3 +28,7 @@ htmlcov/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Local diagnostic artifacts (e.g. from --debug runs)
+upload-trace.log
+*.trace.log
