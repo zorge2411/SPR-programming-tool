@@ -8,9 +8,22 @@ import logging
 import os
 import struct
 import warnings
+import usb.backend.libusb1
 import usb.core
 import usb.util
+import libusb
 from spr_tool import protocol
+
+# Build the libusb-1.0 backend once at import time, pointing pyusb at the
+# pre-built DLL that ships inside the `libusb` wheel.  On every platform the
+# `libusb` package locates the correct shared library for the running OS/arch
+# and exposes it as libusb.dll; using _name gives us the filesystem path that
+# usb.backend.libusb1.get_backend() needs via its find_library callback.
+# Without this, pyusb's auto-discovery fails on Windows because libusb is not
+# on the system PATH or in System32.
+_LIBUSB1_BACKEND = usb.backend.libusb1.get_backend(
+    find_library=lambda _candidate: libusb.dll._name
+)
 
 # Setup simple logger
 logger = logging.getLogger("spr_tool.usb_driver")
@@ -51,7 +64,7 @@ class SPRRadio:
         Returns the first matching device, issuing warnings if multiple matching
         devices are found. Raises RuntimeError if zero devices are found.
         """
-        devices = list(usb.core.find(idVendor=protocol.VENDOR_ID, idProduct=protocol.PRODUCT_ID, find_all=True))
+        devices = list(usb.core.find(idVendor=protocol.VENDOR_ID, idProduct=protocol.PRODUCT_ID, find_all=True, backend=_LIBUSB1_BACKEND))
         if not devices:
             raise RuntimeError(
                 f"Radio not found (VID=0x{protocol.VENDOR_ID:04x} PID=0x{protocol.PRODUCT_ID:04x}). "
