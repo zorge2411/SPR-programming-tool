@@ -2,22 +2,25 @@
 status: awaiting_human_verify
 trigger: "During a live 587 KB .hcpa upload, send_file() raises ACK mismatch at 44% (261504/586733): expected type=0x0010 seq=65, got type=0x0001 seq=121. Chunks 1–64 ACK normally; chunk 65 read returns a CTRL_RESPONSE Succeeded XML frame instead of a data-chunk ACK."
 created: 2026-05-30T00:00:00Z
-updated: 2026-05-30T03:00:00Z
+updated: 2026-05-30T04:00:00Z
 symptoms_prefilled: true
 ---
 
 ## Current Focus
 
-hypothesis: CONFIRMED — Radio emits asynchronous status/broadcast frames on EP 0x84
-  during upload. These are NOT chunk ACKs. The send_file loop was treating every EP
-  0x84 read as a chunk ACK and misparsing broadcast payloads as [ack_type, ack_seq].
-  Fix: _read_chunk_ack() helper loops, classifying each frame by msg_type+len before
-  accepting it as an ACK. Async broadcasts (type != 0x0000 OR len != 12) are logged at
-  DEBUG and discarded. The mismatch raise stays in place for genuine ACKs with wrong seq.
-test: 45/45 pytest green (offline). Hardware verify pending.
-expecting: spr-tool --debug upload runs to completion with occasional
-  "skipping non-ACK frame" debug lines; no ACK mismatch error.
-next_action: AWAITING hardware verify — user to run upload and confirm result.
+hypothesis: CONFIRMED (layer 2) — When the radio's GPS-timer-driven broadcast fires
+  at the exact moment a chunk ACK is due, the broadcast REPLACES the ACK entirely;
+  the ACK is never sent for that chunk. The broadcast filter (commit 2ee574c) correctly
+  skipped the broadcast but then hung waiting for an ACK that never came, timing out
+  after 3 s. Fix: _read_chunk_ack() returns a tri-state tuple ("ack"|"implicit", raw);
+  if one or more broadcasts were skipped and a timeout follows, treat as implicit ACK
+  for the current chunk and continue. Safety cap: 3 consecutive non-ACK frames raises
+  immediately (protects against H-ALT-2 where radio expects host action between
+  broadcasts).
+test: 48/48 pytest green (offline). Hardware verify pending.
+expecting: spr-tool --debug upload completes 100%, with INFO-level "implicit ACK after
+  broadcast preemption" log lines at affected chunks (e.g. chunk 51).
+next_action: AWAITING hardware verify — user to re-run upload and report outcome.
 
 ## Symptoms
 
@@ -75,9 +78,14 @@ started: First-ever live upload attempt. Never worked end-to-end.
   found: 123-byte frame with msg_type=0x0031 (bytes [0:2] LE), paylen=0x0067=103 (bytes [2:4] LE), channel=00020e00 (bytes [4:8]). Payload bytes: 67 0b 02 00 07 followed by ASCII "BRMC,15315.000,A,5556.9544,N,00839.7044,E,..." — a live NMEA position broadcast from the radio's GPS. Denmark coordinates (55°N, 8°E) match user timezone. Chunks 1-9 returned clean 12-byte ACKs: 00 00 04 00 00 02 03 00 10 00 NN 00 (msg_type=0x0000, ack_type=0x0010, ack_seq=NN). The chunk-10 frame is completely different — an async status broadcast, not an ACK. Parser misread bytes [8:10]=67 0b LE as ack_type=0x0b67 and bytes [10:12]=02 00 LE as ack_seq=2.
   implication: ALL three prior failures (chunk 65 / 0x0001, chunk 34 / 0x0b34, chunk 10 / 0x0b67) are the same root cause: asynchronous broadcasts interleaved with chunk ACKs on EP 0x84. The broadcast rate is time-driven (GPS position interval), not chunk-count-driven, which explains why failures occur at different chunk numbers across runs.
 
+- timestamp: 2026-05-30T04:00:00Z
+  checked: Live --debug trace with broadcast filter active (post-commit 2ee574c), chunks 50-51
+  found: Chunks 1-50 returned clean 12-byte ACKs, all <50 ms. Chunk 51 write followed by a 123-byte BRMC NMEA broadcast (msg_type=0x0031) on EP 0x84 — filter correctly logged "skipping non-ACK frame". Follow-up read for chunk 51 ACK timed out after 3 s (way beyond normal <50 ms ACK latency). Radio was NOT going to send a chunk 51 ACK; the broadcast replaced it. Offset math confirms: 50 chunks × 4086 bytes = 204,300 bytes = "offset=204300" in error → consistent. Broadcast payload contains radio serial "46932" + BRMC GPS sentence (Vejle, Denmark coords ~55°N 8°E).
+  implication: The broadcast filter is correct and necessary, but insufficient. When a broadcast fires instead of a chunk ACK, NO ACK ever follows. The host must treat "broadcast seen then timeout" as an implicit ACK. This retroactively explains ALL prior failures (chunk 65/0x0001, chunk 34/0x0b34, chunk 10/0x0b67): each was a broadcast arriving at a ~1 Hz GPS timer tick coinciding with that chunk's ACK slot.
+
 ## Resolution
 
-root_cause: Radio continuously emits asynchronous status/broadcast frames on EP 0x84 during upload (e.g. NMEA GPS position broadcasts, msg_type=0x0031). These arrive interleaved with chunk ACKs at time-driven intervals (~every N seconds). The send_file loop performed a single _ep_read() and unconditionally parsed bytes [8:10] as ack_type and [10:12] as ack_seq, producing nonsense values from broadcast payloads and raising spurious ACK mismatch errors at whichever chunk happened to land at the same time as a broadcast.
-fix: Replaced inline chunk ACK read with _read_chunk_ack(seq, offset, timeout) helper in usb_driver.py. The helper loops on EP 0x84 reads until it finds a genuine chunk ACK: msg_type == 0x0000 (bytes [0:2] LE) AND len == 12 bytes (CHUNK_ACK_FRAME_LEN constant). Any frame that fails either criterion is logged at DEBUG level ("chunk N: skipping non-ACK frame on EP 0x84 type=0x%04x len=%d channel=%s") and discarded. The genuine ACK is returned to the caller which then performs the existing ack_type/ack_seq mismatch check unchanged. Belt-and-suspenders channel check (CHUNK_ACK_CHANNEL = bytes [00 02 03 00]) logs a WARNING if a 12-byte type=0x0000 frame has an unexpected channel, but still accepts it. _drain_segment_marker() (wrong-hypothesis artifact from 5adac5b) removed entirely. Added FRAME_NMEA_BROADCAST fixture (real 111-byte broadcast from live trace) and CHUNK_ACK_CHANNEL / CHUNK_ACK_FRAME_LEN constants in protocol.py.
-verification: 45/45 pytest green. Hardware verify pending (see checkpoint).
-files_changed: [spr_tool/usb_driver.py, spr_tool/protocol.py, tests/fixtures.py, tests/test_usb_driver.py]
+root_cause: Radio's GPS-timer-driven broadcast scheduler fires on EP 0x84 during upload at ~1 Hz. When the broadcast fires at the moment a chunk ACK is due, the broadcast REPLACES the ACK — the chunk ACK is never sent. Layer 1 fix (broadcast filter, commit 2ee574c) correctly identified and skipped the broadcast but then hung waiting for an ACK that never arrived, timing out after 3 s. This is confirmed by the live trace for chunk 51: 50 clean sub-50 ms ACKs, then a 123-byte BRMC NMEA broadcast at chunk 51, then 3 s silence. The underlying radio firmware treats broadcast emission as satisfying the ACK obligation for the current chunk.
+fix: _read_chunk_ack() changed to return tuple[str, bytes|None]: ("ack", raw_12_bytes) for genuine ACK, or ("implicit", last_broadcast_bytes) when broadcasts were skipped and a timeout follows (radio silent — implicit ACK). send_file() handles both statuses: "ack" → validate ack_type/ack_seq as before; "implicit" → log at INFO "chunk N: implicit ACK after broadcast preemption", skip validation, continue to next chunk. Safety cap of MAX_CONSECUTIVE_BROADCASTS=3 raises RuntimeError with "consecutive non-ACK frames" if the radio floods non-ACK frames (protects against H-ALT-2). True timeout (no frames seen at all) still raises immediately as before.
+verification: 48/48 pytest green. Hardware verify pending (see checkpoint).
+files_changed: [spr_tool/usb_driver.py, tests/test_usb_driver.py]
