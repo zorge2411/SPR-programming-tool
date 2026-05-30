@@ -121,6 +121,7 @@ from tests.fixtures import (
     FRAME_1095_PLAIN_ACK,
     FRAME_1136_SUCCEEDED,
     FRAME_1145_FINAL,
+    FRAME_NMEA_BROADCAST,
     SUCCEEDED_XML,
 )
 
@@ -130,11 +131,6 @@ from tests.fixtures import (
 # ---------------------------------------------------------------------------
 _DUMMY_RESPONSE = bytes.fromhex("0000000000020300") + b"\x00" * 8  # 16 bytes, no meaningful payload
 
-
-def _build_wrong_seq_ack():
-    """Return a 12-byte chunk ACK with ack_type=0x0010 but wrong ack_seq=99."""
-    # Format: 00 00 04 00 00 02 03 00 <ack_type LE> <ack_seq LE>
-    return bytes.fromhex("000004000002030010000000") + struct.pack("<H", 99)
 
 
 def test_ack_mismatch_raises(mock_radio, tmp_path):
@@ -193,54 +189,102 @@ def test_missing_eof_succeeded_raises(mock_radio):
         radio._check_eof_response(non_succeeded)
 
 
-def test_drain_segment_marker_discards_succeeded(mock_radio):
+def test_skip_broadcast_then_read_ack(mock_radio, tmp_path):
     """
-    F3-n: _drain_segment_marker discards a waiting Succeeded frame and returns
-    normally.  Documents the split-ACK case at a segment boundary:
-      - Radio sends plain 12-byte chunk ACK (consumed by normal ACK read)
-      - Radio sends Succeeded XML in a SEPARATE bulk transfer
-      - _drain_segment_marker reads it, recognises it as is_succeeded_response,
-        discards it silently, returns without raising.
+    F3-n: _read_chunk_ack skips one async NMEA broadcast and returns the real ACK.
 
-    This helper is NOT wired into the per-chunk loop (H-FIX-A reverted due to
-    regression at chunk 34).  It will be re-introduced in a boundary-aware way
-    once the live hex-dump confirms which seq numbers trigger the split frame.
+    This is the core regression test for the chunk-65-ack-mismatch root cause:
+    the radio sends FRAME_NMEA_BROADCAST (msg_type=0x0031, 111 B) on EP 0x84
+    interleaved with chunk ACKs.  The old inline read treated it as an ACK and
+    misparsed bytes [8:10]=0x0b67 as ack_type.  _read_chunk_ack must skip it.
     """
-    # Build a Succeeded XML frame as the radio would send it (outer + inner header + XML)
-    # Matches the shape of FRAME_1136_SUCCEEDED: outer-8 + inner-8 + SUCCEEDED_XML
-    succeeded_frame = (
-        bytes.fromhex("0000000000020300")  # outer 8-byte header
-        + bytes.fromhex("0100600000020300")  # inner frame header (msg=0x0001, paylen=96)
-        + SUCCEEDED_XML
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response (step 1)
+        _DUMMY_RESPONSE,          # status response (step 2)
+        _DUMMY_RESPONSE,          # upload_cmd role response (step 3)
+        FRAME_NMEA_BROADCAST,     # async broadcast — must be skipped
+        FRAME_1095_PLAIN_ACK,     # real ACK for seq=1 — must be accepted
+        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded
+        FRAME_1145_FINAL,         # terminal ack
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    # Must complete without raising — broadcast was skipped, real ACK accepted
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_skip_multiple_broadcasts_then_ack(mock_radio, tmp_path):
+    """
+    F3-n2: _read_chunk_ack drains multiple async broadcasts before the real ACK.
+
+    Verifies the while-loop in _read_chunk_ack handles N consecutive broadcasts
+    before accepting the genuine 12-byte type=0x0000 ACK.
+    """
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    # Build a second distinct broadcast (different msg_type, still >12 B, non-ACK)
+    broadcast_2 = bytes.fromhex("4200180000021500") + b"\xde\xad\xbe\xef" * 6  # type=0x0042, 32 B total
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        FRAME_NMEA_BROADCAST,     # first broadcast — skip
+        broadcast_2,              # second broadcast — skip
+        FRAME_1095_PLAIN_ACK,     # real ACK — accept
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_real_ack_seq_mismatch_still_raises(mock_radio, tmp_path):
+    """
+    F3-n3: A genuine 12-byte type=0x0000 ACK with wrong ack_seq still raises.
+
+    Confirms that broadcast filtering does NOT suppress legitimate mismatch errors:
+    if the radio sends a real ACK for the wrong sequence number, RuntimeError fires.
+    """
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    # Valid 12-byte type=0x0000 ACK: header(8) + ack_type=0x0010(2) + ack_seq=99(2)
+    # Layout: msg_type(2) paylen(2) channel(4) ack_type(2) ack_seq(2) = 12 bytes total
+    wrong_seq_ack = (
+        bytes.fromhex("00000400")          # msg_type=0x0000, paylen=4
+        + bytes.fromhex("00020300")        # channel (CHUNK_ACK_CHANNEL)
+        + struct.pack("<H", protocol.MSG_DATA_CHUNK)   # ack_type=0x0010
+        + struct.pack("<H", 99)            # ack_seq=99 (wrong — expect 1)
     )
 
     mock_radio._read_queue.clear()
-    mock_radio._read_queue.extend([succeeded_frame])
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,   # auth response
+        _DUMMY_RESPONSE,   # status response
+        _DUMMY_RESPONSE,   # upload_cmd role response
+        wrong_seq_ack,     # genuine ACK format but wrong seq
+    ])
 
     radio = SPRRadio()
     radio.dev = mock_radio
 
-    # Must not raise — succeeded frame is recognised and silently discarded
-    radio._drain_segment_marker("test-step")
-
-    # Queue is now empty; the frame was consumed
-    assert len(mock_radio._read_queue) == 0
-
-
-def test_drain_segment_marker_timeout_is_noop(mock_radio):
-    """
-    F3-n2: _drain_segment_marker returns normally when no frame is waiting
-    (USBTimeoutError from empty queue).  This is the expected path for all
-    non-segment-boundary chunks.
-    """
-    mock_radio._read_queue.clear()
-    # Empty queue → mock raises USBTimeoutError
-
-    radio = SPRRadio()
-    radio.dev = mock_radio
-
-    # Must not raise
-    radio._drain_segment_marker("test-step")
+    with pytest.raises(RuntimeError) as exc:
+        radio.send_file(str(dummy_file))
+    assert "ACK mismatch" in str(exc.value)
 
 
 def test_send_file_happy_path(mock_radio, tmp_path):

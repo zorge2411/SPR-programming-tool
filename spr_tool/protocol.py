@@ -97,6 +97,15 @@ MSG_EOF_ACK      = 0x0026   # host->radio: final ack (no payload) — SENT BY HO
 CHANNEL_UPLOAD   = b"\x03\x00\x00\x02"   # steps 3-7
 CHANNEL_EOF_ACK  = b"\x02\x00\x00\x02"   # step 8 ONLY (different channel — Pitfall 1)
 
+# Expected channel bytes in a genuine chunk ACK response (bytes [4:8] of the inbound frame).
+# Confirmed from live capture (chunks 1-9): 00 02 03 00
+# Note: this is the *inbound* routing of the upload reply — different byte order from
+# CHANNEL_UPLOAD which is the *outbound* channel field.
+CHUNK_ACK_CHANNEL = b"\x00\x02\x03\x00"
+
+# A genuine chunk ACK is always exactly 12 bytes (8-byte frame header + 4-byte payload).
+CHUNK_ACK_FRAME_LEN = 12
+
 CHUNK_DATA_SIZE    = 4086   # file-data bytes per full chunk
 CHUNK_PAYLOAD_SIZE = 4088   # = 2 seq bytes + CHUNK_DATA_SIZE (0x0FF8)
 

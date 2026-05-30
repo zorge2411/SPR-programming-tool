@@ -36,3 +36,30 @@ FRAME_1145_FINAL = bytes.fromhex("0000000000020200")
 
 # Post-EOF Succeeded response (frame 1136) — radio confirms file received; gate for sending EOF-ACK
 FRAME_1136_SUCCEEDED = bytes.fromhex("0000000000020300") + bytes.fromhex("0100600000020300") + SUCCEEDED_XML
+
+# Async NMEA position broadcast captured live at chunk 10 (--debug trace, 2026-05-30).
+# This is the root-cause frame for the chunk-N ACK mismatch bug:
+#   msg_type  = 0x0031  (bytes [0:2] LE)  — NOT a chunk ACK (0x0000)
+#   paylen    = 0x0067  (bytes [2:4] LE)  = 103 bytes
+#   channel   = 00 02 0e 00               — different from upload ACK channel 00 02 03 00
+#   payload   starts with 67 0b 02 00 07  then ASCII "BRMC,15315.000,A,5556.9544,N,00839.7044,E,..."
+# The send_file loop used to misparse bytes [8:10] = 67 0b as ack_type=0x0b67 and
+# bytes [10:12] = 02 00 as ack_seq=2, raising "ACK mismatch" instead of skipping the frame.
+# Build a 103-byte payload:
+#   5 bytes preamble + 61 bytes NMEA ASCII + 2 bytes checksum chars + 2 bytes CRLF = 70 bytes
+#   + 33 bytes zero-padding = 103 bytes total
+_NMEA_CORE = (
+    bytes.fromhex("670b020007")                                            # 5 B preamble
+    + b"BRMC,15315.000,A,5556.9544,N,00839.7044,E,0.0,0.0,290510,,,A*"   # 61 B NMEA
+    + bytes.fromhex("3736")                                                # 2 B checksum "76"
+    + bytes.fromhex("0d0a")                                                # 2 B CRLF
+)  # 70 bytes
+_NMEA_PAYLOAD = _NMEA_CORE + bytes(103 - len(_NMEA_CORE))  # pad to exactly 103 bytes
+
+FRAME_NMEA_BROADCAST = (
+    bytes.fromhex("31006700")      # msg_type=0x0031 LE, paylen=0x0067 LE (103)
+    + bytes.fromhex("00020e00")    # channel bytes [4:8]
+    + _NMEA_PAYLOAD                # exactly 103 payload bytes
+)
+# Sanity: total length must be 8 (header) + 103 (payload) = 111 bytes
+assert len(FRAME_NMEA_BROADCAST) == 111, f"FRAME_NMEA_BROADCAST length={len(FRAME_NMEA_BROADCAST)}, expected 111"

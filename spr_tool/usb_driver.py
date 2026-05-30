@@ -288,50 +288,62 @@ class SPRRadio:
     # Main upload method: 10-step byte-confirmed sequence (D-04/D-05/D-06/D-09)
     # ------------------------------------------------------------------
 
-    def _drain_segment_marker(self, step: str) -> None:
+    def _read_chunk_ack(self, seq: int, offset: int, timeout: int) -> bytes:
         """
-        Drain a stale end-of-segment Succeeded XML frame from EP 0x84, if present.
+        Read EP 0x84 until a genuine chunk ACK frame arrives, skipping async broadcasts.
 
-        On real WinUSB hardware the radio sends the end-of-segment compound ACK as
-        two separate USB bulk transfers:
-          1. The plain 12-byte chunk ACK (consumed by the normal ACK read).
-          2. A Succeeded XML frame signalling segment complete.
+        Root cause context (chunk-65-ack-mismatch):
+          The radio emits asynchronous status/broadcast frames on EP 0x84 at any time
+          during upload (e.g. NMEA position broadcasts, msg_type=0x0031, 111+ bytes).
+          These are NOT chunk ACKs.  The old inline read treated every EP 0x84 response
+          as an ACK, misparsing broadcast payloads as [ack_type, ack_seq] and raising
+          spurious "ACK mismatch" errors at chunks 10, 34, 65, etc.
 
-        In the capture (23 KB file, non-WinUSB) both arrived as a single 116-byte
-        transfer and is_compound_ack() handled them together.  On Windows the HCD
-        delivers them as distinct transfers, leaving the Succeeded frame in the
-        endpoint buffer where it would be misread as the next chunk's ACK.
+        Classification (confirmed from live --debug trace, 2026-05-30):
+          Genuine chunk ACK:   msg_type == 0x0000  AND  len == 12  (bytes [0:2] LE)
+          Async broadcast:     any other msg_type  OR   len != 12
 
-        This helper performs a short-timeout (200 ms) read after every plain-ACK.
-        If a Succeeded frame arrives, it is silently discarded.  If the read times
-        out — which is the normal case for all non-boundary chunks — the exception
-        is caught and the method returns normally.  Any other non-Succeeded response
-        content (real data) is put back conceptually by raising RuntimeError so the
-        caller can surface the unexpected frame.
+        The channel bytes [4:8] are checked as a belt-and-suspenders assertion but
+        are not used for filtering — a type=0x0000 12-byte frame with a mismatched
+        channel would be very unexpected and is logged as a warning rather than
+        silently skipped or silently accepted.
+
+        Returns the raw 12-byte ACK bytes for the caller to validate ack_type/ack_seq.
+        Raises RuntimeError on timeout or USB error (via _ep_read).
         """
-        try:
-            raw = bytes(self.dev.read(protocol.EP_SPR_IN, 65536, timeout=200))
-        except usb.core.USBTimeoutError:
-            # No stale frame waiting — normal for all non-segment-boundary chunks.
-            return
-        except usb.core.USBError as e:
-            raise RuntimeError(f"{step}: USB error draining segment marker: {e}") from e
+        while True:
+            raw = self._ep_read(f"DATA_CHUNK ACK seq={seq} offset={offset}", timeout)
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "chunk %d ACK read: %d B, raw hex: %s",
+                    seq, len(raw), raw[:64].hex(),
+                )
 
-        if protocol.is_succeeded_response(raw):
+            if len(raw) < 12:
+                pct = int(offset / max(1, offset + 1) * 100)  # placeholder; caller knows total
+                raise RuntimeError(
+                    f"Short read on EP 0x84 at chunk {seq}: {len(raw)} B"
+                )
+
+            msg_type = int.from_bytes(raw[0:2], "little")
+            channel  = raw[4:8]
+
+            if msg_type == 0x0000 and len(raw) == protocol.CHUNK_ACK_FRAME_LEN:
+                # Looks like a genuine chunk ACK — belt-and-suspenders channel check.
+                if channel != protocol.CHUNK_ACK_CHANNEL:
+                    logger.warning(
+                        "chunk %d: 12-byte type=0x0000 frame has unexpected channel %s "
+                        "(expected %s) — accepting as ACK but flagging",
+                        seq, channel.hex(), protocol.CHUNK_ACK_CHANNEL.hex(),
+                    )
+                return raw
+
+            # Async broadcast — log and read again.
             logger.debug(
-                "%s: drained end-of-segment Succeeded frame (%d B) — continuing",
-                step, len(raw),
+                "chunk %d: skipping non-ACK frame on EP 0x84 "
+                "(type=0x%04x len=%d channel=%s)",
+                seq, msg_type, len(raw), channel.hex(),
             )
-            return
-
-        # Something unexpected arrived that is NOT a Succeeded frame and NOT a
-        # timeout.  This should not happen in normal operation; raise so the caller
-        # sees the unexpected bytes rather than silently discarding them.
-        unk_type = struct.unpack_from("<H", raw, 8)[0] if len(raw) >= 10 else -1
-        raise RuntimeError(
-            f"{step}: unexpected frame (type=0x{unk_type:04x}, len={len(raw)}) "
-            f"while draining segment marker"
-        )
 
     def send_file(self, file_path: str, on_progress=None) -> None:
         """
@@ -375,7 +387,8 @@ class SPRRadio:
         # Step 5: CTRL_RESPONSE (host sends Succeeded XML as data-transfer gate) — write only
         self._ep_write(protocol.build_ctrl_response_frame(), "CTRL_RESPONSE", self.timeout_ms)
 
-        # Step 6: Stream file data (stop-and-wait, per-chunk ACK)
+        # Step 6: Stream file data (stop-and-wait, per-chunk ACK).
+        # _read_chunk_ack() filters async broadcast frames before parsing ack_type/ack_seq.
         _debug = logger.isEnabledFor(logging.DEBUG)
         with open(file_path, "rb") as f:
             seq = 1
@@ -392,28 +405,9 @@ class SPRRadio:
                     f"DATA_CHUNK seq={seq} offset={sent}",
                     self.timeout_ms,
                 )
-                raw = self._ep_read(
-                    f"DATA_CHUNK ACK seq={seq} offset={sent}",
-                    self.timeout_ms,
-                )
-                if _debug:
-                    logger.debug(
-                        "chunk %d ACK read: %d B, raw hex: %s",
-                        seq, len(raw), raw[:64].hex(),
-                    )
-                if len(raw) < 12:
-                    pct = int(sent / total * 100) if total else 0
-                    raise RuntimeError(
-                        f"Short chunk ACK ({len(raw)} B) seq={seq} "
-                        f"at {pct}% ({sent}/{total})"
-                    )
+                raw = self._read_chunk_ack(seq, sent, self.timeout_ms)
                 ack_type = struct.unpack_from("<H", raw, 8)[0]
                 ack_seq = struct.unpack_from("<H", raw, 10)[0]
-                # len(raw) > 12 => single-transfer compound ACK — accepted, not an error.
-                # NOTE: per-chunk drain (H-FIX-A, commit 5adac5b) was reverted because it
-                # caused stream corruption on non-boundary chunks (regression to chunk 34).
-                # A boundary-aware drain will be re-introduced once the live hex-dump
-                # confirms exactly which chunk number(s) trigger the split Succeeded transfer.
                 if ack_type != protocol.MSG_DATA_CHUNK or ack_seq != seq:
                     pct = int(sent / total * 100) if total else 0
                     raise RuntimeError(
