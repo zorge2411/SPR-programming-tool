@@ -2,8 +2,8 @@
 phase: 1
 slug: usb-protocol-implementation
 status: draft
-nyquist_compliant: false
-wave_0_complete: false
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-05-29
 ---
 
@@ -40,23 +40,23 @@ Test names match the function names declared in the plans (01-01..01-04).
 
 | Plan | Wave | Requirement | Test Type | Automated Command | File Exists | Status |
 |------|------|-------------|-----------|-------------------|-------------|--------|
-| 01-01 | 0 | infra | n/a | `pytest --collect-only -q tests` exits 0 (≥7 collected) | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F1/F3 (VID/PID + EP consts) | unit | `pytest tests/test_protocol.py::test_vid_pid_constants -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F3 (OUT frame header pack) | unit | `pytest tests/test_protocol.py::test_spr_out_header -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F3 (auth frame bytes) | unit | `pytest tests/test_protocol.py::test_build_auth_frame_bytes -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F1 (IN frame XML scan) | unit | `pytest tests/test_protocol.py::test_extract_xml_from_inframe -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F1 (multi-frame buffer) | unit | `pytest tests/test_protocol.py::test_extract_xml_multiframe -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F1 (BOM handling) | unit | `pytest tests/test_protocol.py::test_extract_xml_handles_bom -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F1 (serial_num 046932 string) | unit (fixture) | `pytest tests/test_protocol.py::test_parse_status_serial -x` | ❌ W0 | ⬜ pending |
-| 01-02 | 1 | F1 (missing serial error) | unit | `pytest tests/test_protocol.py::test_parse_status_missing_serial -x` | ❌ W0 | ⬜ pending |
-| 01-03 | 2 | F1 (device not found) | unit (mock) | `pytest tests/test_usb_driver.py::test_find_radio_not_found -x` | ❌ W0 | ⬜ pending |
-| 01-03 | 2 | F1 (multiple devices warn) | unit (mock) | `pytest tests/test_usb_driver.py::test_find_radio_multiple -x` | ❌ W0 | ⬜ pending |
-| 01-03 | 2 | F3 (CDC handshake calls) | unit (mock) | `pytest tests/test_usb_driver.py::test_cdc_handshake_sequence -x` | ❌ W0 | ⬜ pending |
-| 01-03 | 2 | F1 (read serial via XML) | unit (fixture) | `pytest tests/test_usb_driver.py::test_read_serial_num -x` | ❌ W0 | ⬜ pending |
-| 01-03 | 2 | F1 (no-serial error path) | unit (mock) | `pytest tests/test_usb_driver.py::test_read_device_info_no_serial -x` | ❌ W0 | ⬜ pending |
-| 01-04 | 3 | F1 (CLI prints serial) | unit (mock) | `pytest tests/test_cli.py::test_cli_info_prints_serial -x` | ❌ W0 | ⬜ pending |
-| 01-04 | 3 | F1/D-10 (serial leading zero) | unit (mock) | `pytest tests/test_cli.py::test_cli_serial_is_string_with_leading_zero -x` | ❌ W0 | ⬜ pending |
-| 01-04 | 3 | F1 (not-found nonzero exit) | unit (mock) | `pytest tests/test_cli.py::test_cli_not_found_exit_nonzero -x` | ❌ W0 | ⬜ pending |
+| 01-01 | 0 | infra | n/a | `pytest --collect-only -q tests` exits 0 (≥7 collected) | ✅ | ✅ green |
+| 01-02 | 1 | F1/F3 (VID/PID + EP consts) | unit | `pytest tests/test_protocol.py::test_vid_pid_constants -x` | ✅ | ✅ green |
+| 01-02 | 1 | F3 (OUT frame header pack) | unit | `pytest tests/test_protocol.py::test_spr_out_header -x` | ✅ | ✅ green |
+| 01-02 | 1 | F3 (auth frame bytes) | unit | `pytest tests/test_protocol.py::test_build_auth_frame_bytes -x` | ✅ | ✅ green |
+| 01-02 | 1 | F1 (IN frame XML scan) | unit | `pytest tests/test_protocol.py::test_extract_xml_from_inframe -x` | ✅ | ✅ green |
+| 01-02 | 1 | F1 (multi-frame buffer) | unit | `pytest tests/test_protocol.py::test_extract_xml_multiframe -x` | ✅ | ✅ green |
+| 01-02 | 1 | F1 (BOM handling) | unit | `pytest tests/test_protocol.py::test_extract_xml_handles_bom -x` | ✅ | ✅ green |
+| 01-02 | 1 | F1 (serial_num 046932 string) | unit (fixture) | `pytest tests/test_protocol.py::test_parse_status_serial -x` | ✅ | ✅ green |
+| 01-02 | 1 | F1 (missing serial error) | unit | `pytest tests/test_protocol.py::test_parse_status_missing_serial -x` | ✅ | ✅ green |
+| 01-03 | 2 | F1 (device not found) | unit (mock) | `pytest tests/test_usb_driver.py::test_find_radio_not_found -x` | ✅ | ✅ green |
+| 01-03 | 2 | F1 (multiple devices warn) | unit (mock) | `pytest tests/test_usb_driver.py::test_find_radio_multiple -x` | ✅ | ✅ green |
+| 01-03 | 2 | F3 (CDC handshake calls) | unit (mock) | `pytest tests/test_usb_driver.py::test_cdc_handshake_sequence -x` | ✅ | ✅ green |
+| 01-03 | 2 | F1 (read serial via XML) | unit (fixture) | `pytest tests/test_usb_driver.py::test_read_serial_num -x` | ✅ | ✅ green |
+| 01-03 | 2 | F1 (no-serial error path) | unit (mock) | `pytest tests/test_usb_driver.py::test_read_device_info_no_serial -x` | ✅ | ✅ green |
+| 01-04 | 3 | F1 (CLI prints serial) | unit (mock) | `pytest tests/test_cli.py::test_cli_info_prints_serial -x` | ✅ | ✅ green |
+| 01-04 | 3 | F1/D-10 (serial leading zero) | unit (mock) | `pytest tests/test_cli.py::test_cli_serial_is_string_with_leading_zero -x` | ✅ | ✅ green |
+| 01-04 | 3 | F1 (not-found nonzero exit) | unit (mock) | `pytest tests/test_cli.py::test_cli_not_found_exit_nonzero -x` | ✅ | ✅ green |
 | 01-04 | 3 | F1/F3 (real-radio smoke) | integration | manual: `python -m spr_tool.cli --info` (hardware-gated checkpoint) | hardware-gated | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
@@ -87,11 +87,11 @@ Test names match the function names declared in the plans (01-01..01-04).
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 10s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 10s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** ✅ approved
