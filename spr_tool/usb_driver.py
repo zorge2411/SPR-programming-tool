@@ -297,29 +297,39 @@ class SPRRadio:
 
     def _read_chunk_ack(self, seq: int, offset: int, timeout: int) -> tuple:
         """
-        Read EP 0x84 until a genuine chunk ACK frame arrives, OR a broadcast was
-        skipped and then a timeout follows.
+        Read EP 0x84 until a genuine chunk ACK frame arrives, a broadcast was
+        skipped and then a timeout follows, or an end-of-segment marker arrives.
 
-        Root cause context (chunk-65-ack-mismatch, layer 2, 2026-05-30):
-          The radio's GPS-timer-driven broadcast fires on EP 0x84 at ~1 Hz.  When it
-          fires at the moment a chunk ACK is due, the broadcast REPLACES the ACK —
-          no ACK is ever sent for that chunk.  The broadcast filter (commit 2ee574c)
-          correctly skips the broadcast but then hangs waiting for an ACK that never
-          comes (3 s timeout observed in live run at chunk 51).
+        Root cause context (chunk-65-ack-mismatch, layers 2 & 3, 2026-05-30):
+          Layer 2 — GPS broadcasts: The radio's GPS-timer-driven broadcast fires on
+          EP 0x84 at ~1 Hz.  When it fires at the moment a chunk ACK is due, the
+          broadcast REPLACES the ACK — no ACK is ever sent for that chunk.
+          Treatment: "broadcast seen, then timeout" = implicit ACK for the current chunk.
 
-          Treatment: "broadcast seen, then timeout" = implicit ACK for the current
-          chunk (radio received the chunk correctly, just preempted its own ACK with
-          a GPS update).  A true timeout with NO frames seen at all remains a hard
-          error (radio truly silent / disconnected).
+          Layer 3 — Segment boundary: After exactly 64 chunks of 0x0010 data, the
+          radio does NOT send a plain ACK for the 65th chunk write.  Instead it sends a
+          structured 137-byte end-of-segment marker:
+            [0x0003, paylen=0, channel=00020300] + [0x0001, paylen=121, Succeeded XML]
+          The host MUST respond with CTRL_RESPONSE (0x0001 Succeeded, channel=03000002)
+          to reopen the data gate for segment 2.  The chunk that triggered the marker
+          was NOT buffered — it must be resent as seq=1.
 
-        Classification (confirmed from live --debug trace, 2026-05-30):
-          Genuine chunk ACK:   msg_type == 0x0000  AND  len == 12  (bytes [0:2] LE)
-          Async broadcast:     any other msg_type  OR   len != 12
+        Classification (confirmed from live --debug traces, 2026-05-30):
+          Genuine chunk ACK:        msg_type == 0x0000  AND  len == 12
+          End-of-segment marker:    msg_type != 0x0000  AND  channel == CHUNK_ACK_CHANNEL
+          Async GPS broadcast:      msg_type != 0x0000  AND  channel != CHUNK_ACK_CHANNEL
+
+          The channel field (bytes [4:8]) is the key discriminator:
+            ACK channel / marker:  00 02 03 00  (CHUNK_ACK_CHANNEL)
+            NMEA GPS broadcast:    00 02 0e 00  (different — never matches ACK channel)
 
         Returns:
-          ("ack",      raw_12_bytes)   — genuine ACK; caller validates ack_type/ack_seq.
+          ("ack",      raw_12_bytes)    — genuine ACK; caller validates ack_type/ack_seq.
           ("implicit", last_broadcast) — broadcast(s) skipped, then radio went silent;
                                          treat as implicit ACK, skip validation.
+          ("segment_marker", raw)      — end-of-segment marker; caller must send
+                                         CTRL_RESPONSE and rewind to resend this chunk
+                                         as seq=1 of the new segment.
 
         Raises RuntimeError on:
           - Timeout with no broadcasts seen (radio truly silent).
@@ -369,7 +379,21 @@ class SPRRadio:
                     )
                 return ("ack", raw)
 
-            # Async broadcast — log, track count, and read again.
+            # Non-ACK frame — classify by channel.
+            if channel == protocol.CHUNK_ACK_CHANNEL:
+                # End-of-segment marker: radio signals segment complete on the upload
+                # channel (00020300).  Confirmed live: msg_type=0x0003 followed by
+                # embedded 0x0001 Succeeded XML, 137 bytes total.  This is NOT a GPS
+                # broadcast (those use channel 00020e00).  Caller must respond with
+                # CTRL_RESPONSE and resend this chunk as seq=1.
+                logger.info(
+                    "chunk %d: end-of-segment marker received "
+                    "(type=0x%04x len=%d channel=%s) — segment boundary at seq=%d",
+                    seq, msg_type, len(raw), channel.hex(), seq,
+                )
+                return ("segment_marker", raw)
+
+            # Different channel → async broadcast (GPS/NMEA or other unsolicited frame).
             broadcasts_skipped += 1
             last_broadcast = raw
             logger.debug(
@@ -427,12 +451,19 @@ class SPRRadio:
         self._ep_write(protocol.build_ctrl_response_frame(), "CTRL_RESPONSE", self.timeout_ms)
 
         # Step 6: Stream file data (stop-and-wait, per-chunk ACK).
-        # _read_chunk_ack() filters async broadcast frames before parsing ack_type/ack_seq.
+        # _read_chunk_ack() returns a tri-state:
+        #   "ack"            — genuine ACK; validate and advance.
+        #   "implicit"       — GPS broadcast preempted ACK; advance without validation.
+        #   "segment_marker" — 64-chunk segment boundary; send CTRL_RESPONSE to reopen
+        #                      the data gate, then resend the current chunk as seq=1.
         _debug = logger.isEnabledFor(logging.DEBUG)
         with open(file_path, "rb") as f:
             seq = 1
             sent = 0
-            for chunk in iter(lambda: f.read(protocol.CHUNK_DATA_SIZE), b""):
+            while True:
+                chunk = f.read(protocol.CHUNK_DATA_SIZE)
+                if not chunk:
+                    break  # EOF — all file data sent and acknowledged
                 frame = protocol.build_data_chunk_frame(seq, chunk, protocol.MSG_DATA_CHUNK)
                 if _debug:
                     logger.debug(
@@ -445,6 +476,29 @@ class SPRRadio:
                     self.timeout_ms,
                 )
                 ack_status, ack_raw = self._read_chunk_ack(seq, sent, self.timeout_ms)
+
+                if ack_status == "segment_marker":
+                    # End-of-segment boundary confirmed (layer 3 fix, 2026-05-30).
+                    # The chunk we just wrote triggered the radio's segment-complete gate.
+                    # The radio did NOT buffer that chunk — it must be resent as seq=1.
+                    # Response: send CTRL_RESPONSE (Succeeded XML) to reopen the gate,
+                    # then rewind the file so the same chunk bytes are sent again.
+                    logger.info(
+                        "chunk %d: segment boundary — sending CTRL_RESPONSE to reopen "
+                        "data gate, resending chunk as seq=1",
+                        seq,
+                    )
+                    self._ep_write(
+                        protocol.build_ctrl_response_frame(),
+                        "SEGMENT_BOUNDARY CTRL_RESPONSE",
+                        self.timeout_ms,
+                    )
+                    # Rewind file to resend the same chunk data as seq=1 of new segment.
+                    f.seek(-len(chunk), 1)
+                    seq = 1
+                    # Do NOT advance sent — the chunk data has not been acknowledged yet.
+                    continue
+
                 if ack_status == "ack":
                     ack_type = struct.unpack_from("<H", ack_raw, 8)[0]
                     ack_seq  = struct.unpack_from("<H", ack_raw, 10)[0]

@@ -37,6 +37,46 @@ FRAME_1145_FINAL = bytes.fromhex("0000000000020200")
 # Post-EOF Succeeded response (frame 1136) — radio confirms file received; gate for sending EOF-ACK
 FRAME_1136_SUCCEEDED = bytes.fromhex("0000000000020300") + bytes.fromhex("0100600000020300") + SUCCEEDED_XML
 
+# ---------------------------------------------------------------------------
+# End-of-segment marker — observed live at chunk 65 boundary (2026-05-30).
+#
+# After exactly 64 chunks of 0x0010 data, the radio's response to the 65th chunk
+# write is this 137-byte compound notification on the UPLOAD ACK channel (00020300):
+#
+#   Frame A (8 bytes):  msg_type=0x0003  paylen=0   channel=00020300
+#   Frame B (8 bytes):  msg_type=0x0001  paylen=121 channel=00020300
+#   Payload (121 bytes): Succeeded XML variant
+#
+# Key distinguisher from GPS broadcasts: channel=00020300 (same as plain chunk ACKs),
+# NOT 00020e00 (NMEA broadcast channel).
+#
+# NOTE: 0x0003 frames are ABSENT from spr_prog_capture.json — the capture's 23 KB file
+# never crossed the 64-chunk segment boundary.  These bytes are from the live trace only.
+#
+# The Succeeded XML payload in this marker is 121 bytes (radio's variant is slightly
+# longer than our 96-byte SUCCEEDED_XML constant, but contains the same semantic content).
+# We reconstruct it here by padding to match the observed paylen=0x79=121.
+_SEGMENT_MARKER_SUCCEEDED_XML = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<response><result code="0" string="Succeeded"/></response>'
+    + b' ' * (121 - len(
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<response><result code="0" string="Succeeded"/></response>'
+    ))
+)
+assert len(_SEGMENT_MARKER_SUCCEEDED_XML) == 121, (
+    f"Segment marker XML must be 121 bytes, got {len(_SEGMENT_MARKER_SUCCEEDED_XML)}"
+)
+
+FRAME_END_OF_SEGMENT = (
+    bytes.fromhex("0300000000020300")    # Frame A: msg_type=0x0003 paylen=0 channel=00020300
+    + bytes.fromhex("010079000002 0300".replace(" ", ""))  # Frame B header: 0x0001 paylen=121
+    + _SEGMENT_MARKER_SUCCEEDED_XML      # 121-byte Succeeded XML
+)
+assert len(FRAME_END_OF_SEGMENT) == 137, (
+    f"FRAME_END_OF_SEGMENT must be 137 bytes, got {len(FRAME_END_OF_SEGMENT)}"
+)
+
 # Async NMEA position broadcast captured live at chunk 10 (--debug trace, 2026-05-30).
 # This is the root-cause frame for the chunk-N ACK mismatch bug:
 #   msg_type  = 0x0031  (bytes [0:2] LE)  — NOT a chunk ACK (0x0000)

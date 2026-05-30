@@ -118,6 +118,7 @@ def test_read_device_info_no_serial(mock_radio, frame_599_response):
 
 from tests.fixtures import (
     FRAME_COMPOUND_ACK,
+    FRAME_END_OF_SEGMENT,
     FRAME_1095_PLAIN_ACK,
     FRAME_1136_SUCCEEDED,
     FRAME_1145_FINAL,
@@ -241,6 +242,141 @@ def test_skip_multiple_broadcasts_then_ack(mock_radio, tmp_path):
         FRAME_NMEA_BROADCAST,     # first broadcast — skip
         broadcast_2,              # second broadcast — skip
         FRAME_1095_PLAIN_ACK,     # real ACK — accept
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_segment_boundary_triggers_ctrl_response_and_rewinds(mock_radio, tmp_path):
+    """
+    F3-r: End-of-segment marker at chunk boundary triggers CTRL_RESPONSE and
+    causes the triggering chunk to be resent as seq=1 of the new segment.
+
+    This is the layer-3 fix for chunk-65-ack-mismatch (2026-05-30).
+
+    Scenario: file is exactly 2 chunks.  Chunk 1's ACK slot returns
+    FRAME_END_OF_SEGMENT (137 bytes, msg_type=0x0003, channel=00020300 —
+    the upload ACK channel) instead of a plain ACK.  The driver must:
+      1. Classify as segment_marker (channel == CHUNK_ACK_CHANNEL).
+      2. Send CTRL_RESPONSE (Succeeded XML, 0x0001) to reopen the data gate.
+      3. Rewind the file; resend chunk 1 data as seq=1 of segment 2.
+      4. Accept the plain ACK for seq=1.
+      5. Send chunk 2 as seq=2, accept its ACK.
+      6. Complete EOF handshake.
+    """
+    file_data = b"\xCD" * (protocol.CHUNK_DATA_SIZE * 2)
+    dummy_file = tmp_path / "seg_boundary.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        FRAME_END_OF_SEGMENT,     # chunk 1: segment marker — triggers rewind
+        _plain_ack(1),            # chunk 1 resent as seq=1 — genuine ACK
+        _plain_ack(2),            # chunk 2: seq=2 — genuine ACK
+        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded
+        FRAME_1145_FINAL,         # terminal ack
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+    # Verify write call sequence on EP 0x04:
+    #   [0] auth, [1] status, [2] upload_cmd, [3] ctrl_pre, [4] ctrl_response (initial)
+    #   [5] chunk 1 first write, [6] ctrl_response (segment gate), [7] chunk 1 resend (seq=1)
+    #   [8] chunk 2, [9] eof, [10] eof_ack
+    write_calls = mock_radio.write.call_args_list
+    assert len(write_calls) == 11, (
+        f"Expected 11 EP 0x04 writes, got {len(write_calls)}"
+    )
+    ctrl_resp_write = write_calls[6][0][1]
+    ctrl_resp_mt = int.from_bytes(ctrl_resp_write[0:2], "little")
+    assert ctrl_resp_mt == 0x0001, (
+        f"Expected CTRL_RESPONSE (0x0001) at write[6], got 0x{ctrl_resp_mt:04x}"
+    )
+    chunk_resent = write_calls[7][0][1]
+    chunk_resent_seq = struct.unpack_from("<H", chunk_resent, 8)[0]
+    assert chunk_resent_seq == 1, (
+        f"Resent chunk must have seq=1, got {chunk_resent_seq}"
+    )
+    # Same file data in both writes (offset 10 skips 8-byte header + 2-byte seq)
+    assert chunk_resent[10:] == write_calls[5][0][1][10:], (
+        "Resent chunk must carry the same file data as the original chunk 1 write"
+    )
+
+
+def test_segment_marker_not_confused_with_gps_broadcast(mock_radio, tmp_path):
+    """
+    F3-s: FRAME_END_OF_SEGMENT (channel=00020300) is classified as segment_marker,
+    NOT as a GPS broadcast.  The channel is the discriminator:
+      - ACK channel 00020300 -> segment marker
+      - NMEA channel 00020e00 -> GPS broadcast (implicit-ACK path)
+    """
+    dummy_file = tmp_path / "marker_vs_broadcast.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        FRAME_END_OF_SEGMENT,     # must trigger segment_marker path, NOT broadcast counter
+        _plain_ack(1),            # resent chunk as seq=1
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    # If misclassified as broadcast, cap at 3 -> RuntimeError "consecutive non-ACK frames".
+    # Completing without error proves it was classified as segment_marker.
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_gps_broadcast_path_preserved_after_segment_fix(mock_radio, tmp_path):
+    """
+    F3-t: GPS broadcast (channel=00020e00) still uses implicit-ACK path after
+    the segment-boundary fix.  Regression guard for the layer-2 fix.
+    """
+    dummy_file = tmp_path / "broadcast_regression.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        FRAME_NMEA_BROADCAST,     # GPS broadcast, channel=00020e00 -- must be skipped
+        None,                     # timeout -> implicit ACK
         FRAME_1136_SUCCEEDED,
         FRAME_1145_FINAL,
     ])
@@ -439,6 +575,141 @@ def test_broadcast_then_real_ack_still_works(mock_radio, tmp_path):
         _DUMMY_RESPONSE,          # upload_cmd role response
         FRAME_NMEA_BROADCAST,     # broadcast — must be skipped
         FRAME_1095_PLAIN_ACK,     # genuine ACK — must be accepted (no implicit path)
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_segment_boundary_triggers_ctrl_response_and_rewinds(mock_radio, tmp_path):
+    """
+    F3-r: End-of-segment marker at chunk boundary triggers CTRL_RESPONSE and
+    causes the triggering chunk to be resent as seq=1 of the new segment.
+
+    This is the layer-3 fix for chunk-65-ack-mismatch (2026-05-30).
+
+    Scenario: file is exactly 2 chunks.  Chunk 1's ACK slot returns
+    FRAME_END_OF_SEGMENT (137 bytes, msg_type=0x0003, channel=00020300 —
+    the upload ACK channel) instead of a plain ACK.  The driver must:
+      1. Classify as segment_marker (channel == CHUNK_ACK_CHANNEL).
+      2. Send CTRL_RESPONSE (Succeeded XML, 0x0001) to reopen the data gate.
+      3. Rewind the file; resend chunk 1 data as seq=1 of segment 2.
+      4. Accept the plain ACK for seq=1.
+      5. Send chunk 2 as seq=2, accept its ACK.
+      6. Complete EOF handshake.
+    """
+    file_data = b"\xCD" * (protocol.CHUNK_DATA_SIZE * 2)
+    dummy_file = tmp_path / "seg_boundary.hcpa"
+    dummy_file.write_bytes(file_data)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,          # auth response
+        _DUMMY_RESPONSE,          # status response
+        _DUMMY_RESPONSE,          # upload_cmd role response
+        FRAME_END_OF_SEGMENT,     # chunk 1: segment marker — triggers rewind
+        _plain_ack(1),            # chunk 1 resent as seq=1 — genuine ACK
+        _plain_ack(2),            # chunk 2: seq=2 — genuine ACK
+        FRAME_1136_SUCCEEDED,     # post-EOF Succeeded
+        FRAME_1145_FINAL,         # terminal ack
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+    # Verify write call sequence on EP 0x04:
+    #   [0] auth, [1] status, [2] upload_cmd, [3] ctrl_pre, [4] ctrl_response (initial)
+    #   [5] chunk 1 first write, [6] ctrl_response (segment gate), [7] chunk 1 resend (seq=1)
+    #   [8] chunk 2, [9] eof, [10] eof_ack
+    write_calls = mock_radio.write.call_args_list
+    assert len(write_calls) == 11, (
+        f"Expected 11 EP 0x04 writes, got {len(write_calls)}"
+    )
+    ctrl_resp_write = write_calls[6][0][1]
+    ctrl_resp_mt = int.from_bytes(ctrl_resp_write[0:2], "little")
+    assert ctrl_resp_mt == 0x0001, (
+        f"Expected CTRL_RESPONSE (0x0001) at write[6], got 0x{ctrl_resp_mt:04x}"
+    )
+    chunk_resent = write_calls[7][0][1]
+    chunk_resent_seq = struct.unpack_from("<H", chunk_resent, 8)[0]
+    assert chunk_resent_seq == 1, (
+        f"Resent chunk must have seq=1, got {chunk_resent_seq}"
+    )
+    # Same file data in both writes (offset 10 skips 8-byte header + 2-byte seq)
+    assert chunk_resent[10:] == write_calls[5][0][1][10:], (
+        "Resent chunk must carry the same file data as the original chunk 1 write"
+    )
+
+
+def test_segment_marker_not_confused_with_gps_broadcast(mock_radio, tmp_path):
+    """
+    F3-s: FRAME_END_OF_SEGMENT (channel=00020300) is classified as segment_marker,
+    NOT as a GPS broadcast.  The channel is the discriminator:
+      - ACK channel 00020300 -> segment marker
+      - NMEA channel 00020e00 -> GPS broadcast (implicit-ACK path)
+    """
+    dummy_file = tmp_path / "marker_vs_broadcast.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    def _plain_ack(seq: int) -> bytes:
+        return (
+            bytes.fromhex("00000400000203")
+            + bytes([0x00])
+            + struct.pack("<H", protocol.MSG_DATA_CHUNK)
+            + struct.pack("<H", seq)
+        )
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        FRAME_END_OF_SEGMENT,     # must trigger segment_marker path, NOT broadcast counter
+        _plain_ack(1),            # resent chunk as seq=1
+        FRAME_1136_SUCCEEDED,
+        FRAME_1145_FINAL,
+    ])
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    # If misclassified as broadcast, cap at 3 -> RuntimeError "consecutive non-ACK frames".
+    # Completing without error proves it was classified as segment_marker.
+    result = radio.send_file(str(dummy_file))
+    assert result is None
+
+
+def test_gps_broadcast_path_preserved_after_segment_fix(mock_radio, tmp_path):
+    """
+    F3-t: GPS broadcast (channel=00020e00) still uses implicit-ACK path after
+    the segment-boundary fix.  Regression guard for the layer-2 fix.
+    """
+    dummy_file = tmp_path / "broadcast_regression.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        _DUMMY_RESPONSE,
+        FRAME_NMEA_BROADCAST,     # GPS broadcast, channel=00020e00 -- must be skipped
+        None,                     # timeout -> implicit ACK
         FRAME_1136_SUCCEEDED,
         FRAME_1145_FINAL,
     ])
