@@ -1,6 +1,6 @@
 # SPR 7800S Programming Tool - Roadmap
 
-## Milestone 1: MVP (Phase 1-4)
+## Milestone 1: MVP (Phase 1-5)
 
 ### Phase 1: USB Protocol Implementation
 **Goal**: Connect to the SPR 7800S over USB (pyusb/libusb), complete the CDC + SPR handshake, and read/display the unit serial number and control software version. Foundation for all later phases.
@@ -119,49 +119,13 @@ Plans:
 
 ---
 
-## Milestone 2: Hardening & Ops (Phase 5-6)
-*Future - after MVP validation*
-
-### Phase 5: Testing & Documentation
-- Unit tests for protocol handling
-- Integration tests with hardware
-- User documentation
-- Troubleshooting guide
-
-### Phase 6: Operations & Monitoring
-- Multiple radio support
-- Better logging/alerting
-- Performance optimization
-- Windows support
-
----
-
-## Success Metrics
-- MVP shipped in <4 weeks
-- First successful radio programming via tool
-- Zero data loss or corruption in 10+ test runs
-- Team can self-serve programming without support
-
----
-
-## Timeline Estimate
-
-| Phase | Duration | Start | End |
-|-------|----------|-------|-----|
-| Phase 1 (USB) | 1 week | ASAP | ASAP+7d |
-| Phase 2 (Upload) | 1 week | +7d | +14d |
-| Phase 3 (Verify) | 1 week | +14d | +21d |
-| Phase 4 (Polish) | 1 week | +21d | +28d |
-| **MVP Complete** | - | - | ASAP+28d |
-| Phase 5-6 | TBD | After MVP | - |
-
-### Phase 7: Extended `--info` Radio Details
+### Phase 5: Extended `--info` Radio Details
 
 **Goal:** Extend the existing `spr-tool --info` output (currently only `serial_num` and
 `control_software_version`) to surface the full radio state exposed by the EP 0x84
 status XML, as captured in `spr_sus_capture.json`.
 
-**Requirements**: F1 (extended)
+**Requirements Covered**: F1 (extended)
 
 **Deliverables**:
 - Expanded `protocol.parse_status()` (or a new sibling parser) that extracts the
@@ -187,7 +151,7 @@ status XML, as captured in `spr_sus_capture.json`.
 - Test fixtures mined byte-exact from `spr_sus_capture.json` (mirror Phase 1/2 pattern).
 
 **Dependencies**: Phase 1 (USB protocol + EP 0x04/0x84 status query are the foundation
-this extends). No dependency on Phases 2-6.
+this extends). No dependency on Phases 2-4.
 
 **Risks**:
 - Some fields may only appear in specific radio configurations (GPS fix only if locked,
@@ -207,10 +171,49 @@ this extends). No dependency on Phases 2-6.
 **Plans:** 0 plans
 
 Plans:
-- [ ] TBD (run /gsd:plan-phase 7 to break down)
+- [ ] TBD (run /gsd:plan-phase 5 to break down)
+
+---
+
+## Milestone 2: Hardening & Ops (Phase 6-7)
+*Future - after MVP validation*
+
+### Phase 6: Testing & Documentation
+- Unit tests for protocol handling
+- Integration tests with hardware
+- User documentation
+- Troubleshooting guide
+
+### Phase 7: Operations & Monitoring
+- Multiple radio support
+- Better logging/alerting
+- Performance optimization
+- Windows support
+
+---
+
+## Success Metrics
+- MVP shipped in <4 weeks
+- First successful radio programming via tool
+- Zero data loss or corruption in 10+ test runs
+- Team can self-serve programming without support
+
+---
+
+## Timeline Estimate
+
+| Phase | Duration | Start | End |
+|-------|----------|-------|-----|
+| Phase 1 (USB) | 1 week | ASAP | ASAP+7d |
+| Phase 2 (Upload) | 1 week | +7d | +14d |
+| Phase 3 (Verify) | 1 week | +14d | +21d |
+| Phase 4 (Polish) | 1 week | +21d | +28d |
+| Phase 5 (Extended --info) | ~3 days | +28d | +31d |
+| **MVP Complete** | - | - | ASAP+31d |
+| Phase 6-7 | TBD | After MVP | - |
 
 ---
 
 ## Go/No-Go Criteria
 **Go to Phase 2**: Phase 1 deliverables met + real radio successfully connects
-**Go to MVP Ship**: Phase 4 complete + 5+ successful test uploads with verification
+**Go to MVP Ship**: Phases 4 & 5 complete + 5+ successful test uploads with verification

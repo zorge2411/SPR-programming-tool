@@ -16,7 +16,9 @@ progress:
 ## Accumulated Context
 
 ### Roadmap Evolution
-- Phase 7 added: Extended `--info` Radio Details (parse expanded EP 0x84 status XML from `spr_sus_capture.json` — IPL version, frequency, battery, GPS, loaded files, etc.; depends on Phase 1 only)
+- Phase 5 added (originally added as Phase 7 via /gsd:add-phase, then moved into Milestone 1 / MVP and renumbered): Extended `--info` Radio Details — parse expanded EP 0x84 status XML from `spr_sus_capture.json` (IPL version, frequency, battery, GPS, loaded files, audio, RF status). Depends on Phase 1 only.
+- Milestone 2 phases renumbered to make room: Testing & Documentation (Phase 5 → Phase 6); Operations & Monitoring (Phase 6 → Phase 7).
+- ROADMAP timeline + Go/No-Go updated: MVP now Phase 1-5 (+3 days), Milestone 2 now Phase 6-7.
 
 ## Current Status
 
