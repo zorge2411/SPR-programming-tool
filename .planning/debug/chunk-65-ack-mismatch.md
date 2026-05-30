@@ -1,17 +1,23 @@
 ---
-status: investigating
+status: awaiting_human_verify
 trigger: "During a live 587 KB .hcpa upload, send_file() raises ACK mismatch at 44% (261504/586733): expected type=0x0010 seq=65, got type=0x0001 seq=121. Chunks 1–64 ACK normally; chunk 65 read returns a CTRL_RESPONSE Succeeded XML frame instead of a data-chunk ACK."
 created: 2026-05-30T00:00:00Z
-updated: 2026-05-30T02:00:00Z
+updated: 2026-05-30T03:00:00Z
 symptoms_prefilled: true
 ---
 
 ## Current Focus
 
-hypothesis: H-REVISED — The always-on per-chunk drain (H-FIX-A) consumed legitimate in-flight ACK data on non-boundary chunks. The 200 ms drain window is not safe at every chunk: on a real WinUSB/IocpProactor stack a partial ACK fragment or the leading bytes of the next read can arrive within that window and be silently discarded, misaligning the frame stream. The original chunk-65 failure was a real end-of-segment Succeeded arriving split from the ACK, but that split only occurs at segment boundaries (chunk 64, 128, ...), not at every chunk. Applying the drain blindly after every 12-byte ACK introduced corruption earlier in the stream.
-test: DIAGNOSTIC PHASE — revert per-chunk drain call in send_file (keep helper intact), add hex-dump DEBUG logging on every EP 0x84 read in the chunk loop, re-run live to capture raw bytes around the failure point and around chunk-64 boundary.
-expecting: With drain removed the stream returns to original behavior (fails at chunk 65 / 44%). Hex-dump output will reveal exactly what the radio transmits at the chunk-64 boundary — a second Succeeded transfer or some other frame — letting us design a boundary-aware fix.
-next_action: AWAITING hardware capture — user to run `spr-tool --debug upload ... 2>&1 | Tee-Object -FilePath upload-trace.log` and paste last ~50 chunk-loop lines.
+hypothesis: CONFIRMED — Radio emits asynchronous status/broadcast frames on EP 0x84
+  during upload. These are NOT chunk ACKs. The send_file loop was treating every EP
+  0x84 read as a chunk ACK and misparsing broadcast payloads as [ack_type, ack_seq].
+  Fix: _read_chunk_ack() helper loops, classifying each frame by msg_type+len before
+  accepting it as an ACK. Async broadcasts (type != 0x0000 OR len != 12) are logged at
+  DEBUG and discarded. The mismatch raise stays in place for genuine ACKs with wrong seq.
+test: 45/45 pytest green (offline). Hardware verify pending.
+expecting: spr-tool --debug upload runs to completion with occasional
+  "skipping non-ACK frame" debug lines; no ACK mismatch error.
+next_action: AWAITING hardware verify — user to run upload and confirm result.
 
 ## Symptoms
 
@@ -32,6 +38,10 @@ started: First-ever live upload attempt. Never worked end-to-end.
 - hypothesis: H-FIX-A (always-on per-chunk drain) — _drain_segment_marker() called after every plain 12-byte ACK is safe
   evidence: Live run with H-FIX-A (commit 5adac5b) regressed EARLIER: failed at chunk 34 (22%) with type=0x0b34 seq=2. 0x0b34 is not a known SPR type; seq=2 is nonsensical for chunk 34. These are misaligned bytes. Drain log lines ("drained end-of-segment Succeeded frame") never appeared — confirming the drain timed out 33 times and never actually drained anything useful, yet still corrupted the stream. The 200 ms wait consumed legitimate in-flight ACK data (fragment, partial transfer, or next-chunk bytes) on non-boundary chunks.
   timestamp: 2026-05-30T02:00:00Z
+
+- hypothesis: H-REVISED — split Succeeded XML at segment boundary (chunk 64) causes failure
+  evidence: Live --debug trace (commit 7f8b9f7 hex-dump diagnostic) showed the chunk-10 failure frame was 123 bytes with msg_type=0x0031 and ASCII NMEA payload — NOT a Succeeded XML. This is a completely different frame type (async position broadcast), not related to segment boundaries. The failure at chunks 10, 34, and 65 are all the same underlying cause: broadcasts arriving at time-driven points, not at fixed segment boundaries.
+  timestamp: 2026-05-30T03:00:00Z
 
 ## Evidence
 
@@ -60,9 +70,14 @@ started: First-ever live upload attempt. Never worked end-to-end.
   found: Failure at chunk 34 (134838/586733 = 22%), type=0x0b34 seq=2. 0x0b34 = 2868 decimal -- not a known SPR type. No "drained end-of-segment Succeeded frame" log lines appeared anywhere in the run. Drain timed out 33 times silently, yet the stream was misaligned by chunk 34.
   implication: The drain's 200 ms window on a real IocpProactor USB stack can intercept a legitimate in-flight ACK fragment or an ACK that arrived slightly late. Silent discard of that data => frame boundary lost => garbage type/seq on next parse. Per-chunk drain is categorically unsafe. Drain is only acceptable when the caller has certainty a segment-marker transfer is pending (i.e., at a known segment boundary).
 
+- timestamp: 2026-05-30T03:00:00Z
+  checked: Live --debug hex-dump trace (commit 7f8b9f7 diagnostic), chunk 10 failure frame
+  found: 123-byte frame with msg_type=0x0031 (bytes [0:2] LE), paylen=0x0067=103 (bytes [2:4] LE), channel=00020e00 (bytes [4:8]). Payload bytes: 67 0b 02 00 07 followed by ASCII "BRMC,15315.000,A,5556.9544,N,00839.7044,E,..." — a live NMEA position broadcast from the radio's GPS. Denmark coordinates (55°N, 8°E) match user timezone. Chunks 1-9 returned clean 12-byte ACKs: 00 00 04 00 00 02 03 00 10 00 NN 00 (msg_type=0x0000, ack_type=0x0010, ack_seq=NN). The chunk-10 frame is completely different — an async status broadcast, not an ACK. Parser misread bytes [8:10]=67 0b LE as ack_type=0x0b67 and bytes [10:12]=02 00 LE as ack_seq=2.
+  implication: ALL three prior failures (chunk 65 / 0x0001, chunk 34 / 0x0b34, chunk 10 / 0x0b67) are the same root cause: asynchronous broadcasts interleaved with chunk ACKs on EP 0x84. The broadcast rate is time-driven (GPS position interval), not chunk-count-driven, which explains why failures occur at different chunk numbers across runs.
+
 ## Resolution
 
-root_cause: PARTIAL -- established that a split end-of-segment Succeeded transfer causes chunk-65 failure, AND that a blind per-chunk drain is unsafe (regresses to chunk-34 failure with garbage framing). True root cause detail -- whether the Succeeded arrives only at chunk 64 vs other boundaries, and what byte sequence the radio actually sends -- requires the diagnostic hex-dump capture from the next live run.
-fix: PENDING -- reverted per-chunk drain call (keeping helper intact). Added per-read hex-dump diagnostic logging in the chunk loop (gated on DEBUG). test_compound_ack_split_across_reads repurposed to test _drain_segment_marker in isolation (helper is no longer wired into the chunk loop). Awaiting live trace to design boundary-aware fix.
-verification: pytest 43/43 green with reverted drain + updated tests. Hardware capture pending.
-files_changed: [spr_tool/usb_driver.py, tests/test_usb_driver.py]
+root_cause: Radio continuously emits asynchronous status/broadcast frames on EP 0x84 during upload (e.g. NMEA GPS position broadcasts, msg_type=0x0031). These arrive interleaved with chunk ACKs at time-driven intervals (~every N seconds). The send_file loop performed a single _ep_read() and unconditionally parsed bytes [8:10] as ack_type and [10:12] as ack_seq, producing nonsense values from broadcast payloads and raising spurious ACK mismatch errors at whichever chunk happened to land at the same time as a broadcast.
+fix: Replaced inline chunk ACK read with _read_chunk_ack(seq, offset, timeout) helper in usb_driver.py. The helper loops on EP 0x84 reads until it finds a genuine chunk ACK: msg_type == 0x0000 (bytes [0:2] LE) AND len == 12 bytes (CHUNK_ACK_FRAME_LEN constant). Any frame that fails either criterion is logged at DEBUG level ("chunk N: skipping non-ACK frame on EP 0x84 type=0x%04x len=%d channel=%s") and discarded. The genuine ACK is returned to the caller which then performs the existing ack_type/ack_seq mismatch check unchanged. Belt-and-suspenders channel check (CHUNK_ACK_CHANNEL = bytes [00 02 03 00]) logs a WARNING if a 12-byte type=0x0000 frame has an unexpected channel, but still accepts it. _drain_segment_marker() (wrong-hypothesis artifact from 5adac5b) removed entirely. Added FRAME_NMEA_BROADCAST fixture (real 111-byte broadcast from live trace) and CHUNK_ACK_CHANNEL / CHUNK_ACK_FRAME_LEN constants in protocol.py.
+verification: 45/45 pytest green. Hardware verify pending (see checkpoint).
+files_changed: [spr_tool/usb_driver.py, spr_tool/protocol.py, tests/fixtures.py, tests/test_usb_driver.py]
