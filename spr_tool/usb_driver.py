@@ -149,30 +149,59 @@ class SPRRadio:
     def read_device_info(self, dev: usb.core.Device, timeout_ms: int = 5000) -> dict:
         """
         Executes Auth and Status transaction queries, then parses the status doc.
-        
-        Reads up to 8 times from EP 0x84 to buffer response packets, parsing
-        for the correct serial number.
+
+        Follows the capture-confirmed interleaved sequence (frames 1077-1083):
+          1. Write auth frame
+          2. Read (and discard) auth response
+          3. Write status frame
+          4. Read up to 8 times looking for the status response with serial_num
+
+        The interleaved pattern is required because the radio firmware is a strict
+        request/response state machine: it will not process the status request until
+        the host has consumed the auth response.  Sending both writes before any read
+        (burst pattern) works on cold start but fails on warm-start (immediately after
+        a prior session) where the radio enforces stricter sequencing.
         """
         auth_frame = protocol.build_auth_frame()
         status_frame = protocol.build_status_frame()
-        
+
+        # Step 1: Send Auth Login
         try:
-            # Send Auth Login
             written = dev.write(protocol.EP_SPR_OUT, auth_frame, timeout=timeout_ms)
             if written != len(auth_frame):
-                raise RuntimeError(f"Auth frame write failed: wrote {written}/{len(auth_frame)} bytes on EP 0x04")
-                
-            # Send Status Request
+                raise RuntimeError(
+                    f"Auth frame write failed: wrote {written}/{len(auth_frame)} bytes on EP 0x04"
+                )
+        except usb.core.USBError as e:
+            raise RuntimeError(f"USB write error on EP 0x04 during auth: {e}") from e
+
+        # Step 2: Read (and discard) the auth Succeeded response before sending status.
+        # This is mandatory: the radio will not respond to the subsequent status request
+        # until the auth response has been consumed by the host (capture frames 1077-1079).
+        try:
+            dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout_ms)
+        except usb.core.USBTimeoutError as e:
+            raise RuntimeError(
+                f"Radio did not respond to auth on EP 0x84 within timeout: {e}"
+            ) from e
+        except usb.core.USBError as e:
+            raise RuntimeError(f"USB read error on EP 0x84 during auth response: {e}") from e
+
+        # Step 3: Send Status Request (only after auth response consumed)
+        try:
             written = dev.write(protocol.EP_SPR_OUT, status_frame, timeout=timeout_ms)
             if written != len(status_frame):
-                raise RuntimeError(f"Status frame write failed: wrote {written}/{len(status_frame)} bytes on EP 0x04")
+                raise RuntimeError(
+                    f"Status frame write failed: wrote {written}/{len(status_frame)} bytes on EP 0x04"
+                )
         except usb.core.USBError as e:
-            raise RuntimeError(f"USB write error on EP 0x04 during device query: {e}") from e
-            
+            raise RuntimeError(f"USB write error on EP 0x04 during status: {e}") from e
+
+        # Step 4: Read status response, accumulating across packets until serial found
         buf = b""
         max_reads = 8
         docs = []
-        
+
         for read_idx in range(max_reads):
             try:
                 raw = dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout_ms)
@@ -186,7 +215,7 @@ class SPRRadio:
                 ) from e
             except usb.core.USBError as e:
                 raise RuntimeError(f"USB read error on EP 0x84 during status read: {e}") from e
-                
+
             docs = protocol.extract_xml_documents(buf)
             for doc in docs:
                 try:
@@ -195,7 +224,7 @@ class SPRRadio:
                 except ValueError:
                     # Ignore partial/unrecognized XML documents in the buffer
                     pass
-                    
+
         # If the loop finished and we still don't have a valid serial number
         docs_summary = [d[:80] + "..." if len(d) > 80 else d for d in docs]
         raise RuntimeError(

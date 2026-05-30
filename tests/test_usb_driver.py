@@ -88,15 +88,20 @@ def test_read_serial_num(mock_radio):
     status_data = calls[1][0][1]
     assert status_data[:8] == bytes.fromhex("21005e0011000002") # Status header
 
-def test_read_device_info_no_serial(mock_radio):
-    """Verify read_device_info raises RuntimeError if status XML has no serial."""
+def test_read_device_info_no_serial(mock_radio, frame_599_response):
+    """Verify read_device_info raises RuntimeError if status XML has no serial.
+
+    The queue must include the auth Succeeded response as the first entry
+    (consumed by the mandatory auth-response discard read in the interleaved
+    sequence) followed by the bad status frame for the status parse loop.
+    """
     # Seed read queue to return frame_599_response, then a status doc with missing serial
     xml_no_serial = b'<?xml version="1.0" encoding="UTF-8"?><status><request type="radio"/></status>'
     bad_status_frame = bytes.fromhex("00000000000211001000e90000021100") + xml_no_serial
 
-    # Override mock read_queue
+    # Override mock read_queue: auth discard read first, bad status second
     mock_radio._read_queue.clear()
-    mock_radio._read_queue.extend([bad_status_frame])
+    mock_radio._read_queue.extend([frame_599_response, bad_status_frame])
 
     radio = SPRRadio()
     with pytest.raises(RuntimeError) as exc:
