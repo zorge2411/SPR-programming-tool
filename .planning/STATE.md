@@ -3,7 +3,7 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: Ready to plan
-last_updated: "2026-06-01T21:53:45.301Z"
+last_updated: "2026-06-01T21:53:19.720Z"
 progress:
   total_phases: 7
   completed_phases: 2
@@ -24,8 +24,8 @@ progress:
 ## Current Status
 
 - **Phase**: 03-status-verification
-- **Current Plan**: 03-01 complete (Wave 0 foundation — fixtures, protocol primitives, RED stubs)
-- **Progress**: Phase 1 complete, Phase 2 complete (hardware verified 2026-05-30), Phase 3 plan 01 complete
+- **Current Plan**: 03-02 complete (verify() implementation); 03-03 (CLI wiring) next
+- **Progress**: Phase 1 complete, Phase 2 complete, Phase 3 plans 01-02 done (parallel execution)
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-06-01
 
@@ -48,12 +48,13 @@ progress:
 15. **monkeypatch run_upload_with_progress in happy-path test (02-05)**: Avoids rich Console / sys.stdout capsys interaction by bypassing the progress layer in unit tests; CLI success-copy rendering still exercised
 16. **is_failed_response detects code!=0 not absence of Succeeded (03-01)**: Bare code="0" without string attr must not flag failure (RESEARCH Fact 6); symmetric to is_succeeded_response but independent
 17. **VerificationError.mode attribute (03-01)**: VERIFY_FAILURE_* string constants in protocol.py per D-08; .mode drives CLI named-failure-mode error copy
+18. **Drain uses raw channel-byte check not classifier (03-02)**: `_drain_post_verify_window()` uses `raw[4:8] == BROADCAST_CHANNEL` directly instead of `_classify_ep84_frame() == "broadcast"` because the Phase 2 classifier's fallback returns "broadcast" for ANY unknown channel, which would wrongly suppress Failed XML on non-NMEA channels
 
 ## Critical Path
 
 1. Phase 1 (USB Protocol) - **COMPLETE**
-2. Phase 2 (File Upload) - **COMPLETE** (hardware verified 2026-05-30, commit 99dc19b)
-3. Phase 3 (Verification) - **IN PROGRESS** (plan 03-01 complete)
+2. Phase 2 (File Upload) - **COMPLETE** (hardware verified 2026-05-30)
+3. Phase 3 (Verification) - **IN PROGRESS** (plans 03-01, 03-02 complete; 03-03 next)
 4. Phase 4 (Polish) - final hardening
 
 ## Risks & Mitigations
@@ -94,11 +95,12 @@ progress:
 | 02 | 04 | 480 | 1/1 | 2 |
 | 02 | 05 | 360 | 2/3 | 3 (hardware checkpoint pending) |
 | 03 | 01 | 395 | 3/3 | 5 |
+| 03 | 02 | 480 | 1/1 | 4 |
 
 ## Session Info
 
-- **Stopped at**: Completed 03-01-PLAN.md (Wave 0 foundation)
-- **Last session**: 2026-06-01T21:59:00Z
+- **Stopped at**: Completed 03-02-PLAN.md (verify() GREEN, F4-e..F4-m passing)
+- **Last session**: 2026-06-01T21:51:57Z
 
 ## Next Steps
 
@@ -106,5 +108,4 @@ progress:
 2. ~~Execute 02-03 (pre-upload file validation — Wave 2: F2-d/e/f GREEN)~~ DONE
 3. ~~Execute 02-04 (send_file() upload driver — Wave 2: F3 GREEN)~~ DONE
 4. ~~Execute 02-05 Tasks 1-2 (CLI upload path — upload_ui.py + cli.py upload wiring)~~ DONE
-5. ~~Execute 03-01 (Wave 0: fixtures, protocol primitives, RED stubs F4-a..F4-q)~~ DONE
-6. **NEXT**: Execute 03-02 (Wave 1: SPRRadio.verify() — makes F4-e..F4-m GREEN)
+5. **PENDING**: 02-05 Task 3 — connect physical SPR 7800S and run 587 KB end-to-end upload (F3-m hardware gate)
