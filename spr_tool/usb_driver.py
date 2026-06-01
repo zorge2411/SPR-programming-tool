@@ -616,6 +616,143 @@ class SPRRadio:
                 f"Upload failed: short/no terminal ack ({len(final)} B) (D-06)"
             )
 
+    # ------------------------------------------------------------------
+    # Phase 3 — Post-upload verification (D-01 / D-07 / D-08)
+    # ------------------------------------------------------------------
+
+    def verify(self, initial_info: dict) -> None:
+        """Confirm the radio still answers and reports the same identity post-upload.
+
+        Implements D-01 (active status poll + bounded passive drain) on the
+        already-open EP 0x04/0x84 (D-07 — does NOT call find_radio /
+        setup_device / cdc_handshake / read_device_info; do NOT re-open).
+
+        Args:
+          initial_info: the dict returned by self.connect() before send_file().
+                        Used to compare serial_num and control_software_version.
+
+        Raises:
+          RuntimeError: if self.dev is None (verify called before connect()).
+          protocol.VerificationError: with .mode set to one of
+            VERIFY_FAILURE_STATUS_TIMEOUT, VERIFY_FAILURE_MALFORMED_XML,
+            VERIFY_FAILURE_SERIAL_MISMATCH, VERIFY_FAILURE_ANOMALOUS_RESPONSE.
+        """
+        # Pitfall 5 — guard before any I/O.
+        if self.dev is None:
+            raise RuntimeError(
+                "verify called before connect(): no open device"
+            )
+
+        # Step 1 — Active: send <status type="radio"> on EP 0x04, read on EP 0x84.
+        # _ep_write wraps short-write as RuntimeError; we map that to status_timeout.
+        try:
+            self._ep_write(
+                protocol.build_status_frame(),
+                "VERIFY status query",
+                protocol.VERIFY_TIMEOUT_MS,
+            )
+        except RuntimeError as e:
+            raise protocol.VerificationError(
+                protocol.VERIFY_FAILURE_STATUS_TIMEOUT, str(e)
+            ) from e
+        try:
+            raw = self._ep_read(
+                "VERIFY status response", protocol.VERIFY_TIMEOUT_MS
+            )
+        except RuntimeError as e:
+            raise protocol.VerificationError(
+                protocol.VERIFY_FAILURE_STATUS_TIMEOUT, str(e)
+            ) from e
+
+        # Step 2 — Parse the status response (reuse Phase 1 helpers).
+        docs = protocol.extract_xml_documents(raw)
+        post_info = None
+        for doc in docs:
+            try:
+                post_info = protocol.parse_status(doc)
+                break
+            except ValueError:
+                # Could be a partial / non-status XML doc — keep looking.
+                continue
+        if post_info is None:
+            raise protocol.VerificationError(
+                protocol.VERIFY_FAILURE_MALFORMED_XML,
+                f"could not parse any status XML from {len(raw)} B response",
+            )
+
+        # Step 3 — Compare identity. Phase 1 D-10 / Pitfall 2: STRING compare,
+        # leading zero preserved. NEVER int() the serial.
+        if post_info["serial_num"] != initial_info["serial_num"]:
+            raise protocol.VerificationError(
+                protocol.VERIFY_FAILURE_SERIAL_MISMATCH,
+                f"serial_num pre={initial_info['serial_num']!r} "
+                f"post={post_info['serial_num']!r}",
+            )
+
+        # control_software_version is optional (Pitfall 7) — compare ONLY if both
+        # sides are non-empty. parse_status defaults missing element to "".
+        pre_csv = initial_info.get("control_software_version", "") or ""
+        post_csv = post_info.get("control_software_version", "") or ""
+        if pre_csv and post_csv and pre_csv != post_csv:
+            raise protocol.VerificationError(
+                protocol.VERIFY_FAILURE_SERIAL_MISMATCH,
+                f"control_software_version pre={pre_csv!r} post={post_csv!r}",
+            )
+
+        # Step 4 — Passive drain: bounded read window for any anomalous Failed XML.
+        self._drain_post_verify_window(protocol.VERIFY_DRAIN_WINDOW_MS)
+
+    def _drain_post_verify_window(self, window_ms: int) -> None:
+        """Read EP 0x84 for up to `window_ms` total, skipping GPS broadcasts.
+
+        Per RESEARCH Fact 3: in the normal case the radio is silent during this
+        window and we exit via _ep_read raising RuntimeError (USBTimeoutError
+        wrapped). Pitfall 3: GPS/NMEA broadcasts on channel BROADCAST_CHANNEL
+        (00 02 0e 00) MAY fire at ~1 Hz — they MUST be skipped, not treated as
+        anomalies. Any non-broadcast frame is inspected; protocol.is_failed_response
+        (code != "0") signals an anomaly (VERIFY_FAILURE_ANOMALOUS_RESPONSE).
+
+        Args:
+          window_ms: total drain budget in milliseconds. Loop slice = min(remaining, 200).
+        """
+        remaining_ms = window_ms
+        while remaining_ms > 0:
+            slice_ms = min(remaining_ms, 200)
+            try:
+                raw = self._ep_read("VERIFY drain", slice_ms)
+            except RuntimeError:
+                # Timeout — radio went silent; clean drain, normal case.
+                return
+
+            # Classify the frame. Use the channel bytes directly to determine whether
+            # this is a genuine GPS broadcast (channel 00 02 0e 00) to skip, because
+            # the Phase 2 _classify_ep84_frame fallback returns "broadcast" for ANY
+            # unknown-channel frame — which would wrongly skip Failed XML on non-NMEA
+            # channels (e.g. 00 02 11 00 = status channel).
+            if len(raw) >= 8 and raw[4:8] == protocol.BROADCAST_CHANNEL:
+                # GPS / NMEA broadcast on channel 00 02 0e 00 — skip per Pitfall 3.
+                logger.debug(
+                    "VERIFY drain: skipping broadcast frame (%d B)", len(raw)
+                )
+                remaining_ms -= slice_ms
+                continue
+
+            # Non-broadcast frame in the drain window — inspect for Failed XML.
+            if protocol.is_failed_response(raw):
+                raise protocol.VerificationError(
+                    protocol.VERIFY_FAILURE_ANOMALOUS_RESPONSE,
+                    f"radio reported non-zero <result code=...> during verify drain "
+                    f"({len(raw)} B): {raw[:120].hex()}",
+                )
+
+            # Unexpected but not Failed — log at DEBUG and continue draining.
+            kind = self._classify_ep84_frame(raw)
+            logger.debug(
+                "VERIFY drain: ignoring %d B frame kind=%s (no failure code)",
+                len(raw), kind,
+            )
+            remaining_ms -= slice_ms
+
     def close(self) -> None:
         """Releases claimed interfaces and disposes of USB resources cleanly."""
         if self.dev is not None:
