@@ -136,3 +136,49 @@ def test_succeeded_detection():
     """F3-k: is_succeeded_response() returns True for Succeeded XML and False for garbage."""
     assert protocol.is_succeeded_response(SUCCEEDED_XML) is True
     assert protocol.is_succeeded_response(b"garbage") is False
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — F4-a..F4-d (protocol-layer primitives)
+# ---------------------------------------------------------------------------
+
+def test_is_failed_response():
+    """F4-a — is_failed_response detects code != 0; returns False on code=0 and no-code."""
+    from spr_tool.protocol import is_failed_response
+    # code="2" → True
+    assert is_failed_response(
+        b'<?xml version="1.0"?><response><result code="2" string="Failed"/></response>'
+    ) is True
+    # code="0" with Succeeded string → False (this is a SUCCESS, not a failure)
+    assert is_failed_response(
+        b'<?xml version="1.0"?><response><result code="0" string="Succeeded"/></response>'
+    ) is False
+    # No code attribute at all → False (no opinion — not a failure indicator)
+    assert is_failed_response(b"random bytes with no code attr at all") is False
+    # Mixed: a benign code="0" followed by a real code="3" — must report failure.
+    assert is_failed_response(b'first code="0" then code="3"') is True
+
+def test_is_failed_response_bare_code_zero():
+    """F4-b — Fact 6: bare <result code="0" /> (no string attribute) → False.
+
+    Per spr_sus_capture.json f463, the host can emit <response><result code="0" />
+    </response> without the string="Succeeded" attribute. is_failed_response MUST
+    NOT flag this as a failure (the radio is reporting success, just verbosely-shorter).
+    """
+    from spr_tool.protocol import is_failed_response
+    assert is_failed_response(b'<response><result code="0" /></response>') is False
+
+def test_verify_failure_constants():
+    """F4-c — D-04 named failure modes exist on protocol with exact strings."""
+    from spr_tool import protocol
+    assert protocol.VERIFY_FAILURE_SERIAL_MISMATCH    == "serial_mismatch"
+    assert protocol.VERIFY_FAILURE_STATUS_TIMEOUT     == "status_timeout"
+    assert protocol.VERIFY_FAILURE_POST_EOF_TIMEOUT   == "post_eof_timeout"
+    assert protocol.VERIFY_FAILURE_ANOMALOUS_RESPONSE == "anomalous_response"
+    assert protocol.VERIFY_FAILURE_MALFORMED_XML      == "malformed_xml"
+
+def test_verify_timeouts_in_protocol_module():
+    """F4-d — D-08: timeouts live in protocol.py with the documented defaults."""
+    from spr_tool import protocol
+    assert protocol.VERIFY_TIMEOUT_MS      == 5000
+    assert protocol.VERIFY_DRAIN_WINDOW_MS == 1000
