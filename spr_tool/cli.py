@@ -12,6 +12,7 @@ import sys
 import usb.core
 from spr_tool.usb_driver import SPRRadio
 from spr_tool import validation
+from spr_tool import protocol
 import spr_tool.upload_ui as upload_ui
 
 # Initialize root logger
@@ -53,6 +54,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--upload",
         metavar="PATH",
         help="Path to the .hcpa firmware file. If omitted, an interactive file browser is launched (requires a TTY)."
+    )
+    upload_parser.add_argument(
+        "--skip-verify",
+        action="store_true",
+        help=(
+            "Skip the post-upload verification step (advanced escape hatch). "
+            "Produces exit code 4 (distinct from verify failure = exit 3) and a "
+            "stderr WARNING — the upload is not silent about being unverified."
+        ),
     )
 
     return parser
@@ -208,48 +218,111 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
     state = upload_ui.ProgressState(sent=0, total=total)
 
     try:
-        # Pass `state` in so the callback mutates the caller-visible object —
-        # otherwise on RuntimeError the local would never be rebound and the
-        # failure copy would always report 0%.
-        state = upload_ui.run_upload_with_progress(
-            radio, file_path, serial, console, state=state
+        try:
+            # Pass `state` in so the callback mutates the caller-visible object —
+            # otherwise on RuntimeError the local would never be rebound and the
+            # failure copy would always report 0%.
+            state = upload_ui.run_upload_with_progress(
+                radio, file_path, serial, console, state=state
+            )
+        except RuntimeError as e:
+            err_msg = str(e)
+            pct = state.pct
+            sent = state.sent
+            # Classify the error to choose the right UI-SPEC copy line
+            if "disconnected" in err_msg.lower() or "disconnect" in err_msg.lower():
+                print(
+                    "ERROR: Radio disconnected during upload. Reconnect the USB cable and re-run.",
+                    file=sys.stderr,
+                )
+            elif "timeout" in err_msg.lower() or "stopped responding" in err_msg.lower():
+                print(
+                    "ERROR: Radio stopped responding (timeout). Check the connection and re-run.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"ERROR: Upload failed at {pct}% ({sent}/{total} bytes). "
+                    "Radio firmware may be incomplete — do not power-cycle the radio; "
+                    "reconnect and re-run the upload.",
+                    file=sys.stderr,
+                )
+            # With --debug, surface the underlying RuntimeError text + traceback
+            # so the multi-segment / mid-upload behavior can be diagnosed.
+            if args.debug:
+                print(f"DEBUG underlying error: {err_msg}", file=sys.stderr)
+                logger.debug("Upload failed mid-stream", exc_info=True)
+            return 2  # D-04: upload-failed exit code
+
+        # ------------------------------------------------------------------
+        # Step 6: Verify (D-02) — unless --skip-verify (D-03)
+        # ------------------------------------------------------------------
+        if args.skip_verify:
+            # D-03 / Pitfall 6: NOT silent. WARNING + distinct exit code 4.
+            print(
+                "WARNING: --skip-verify set; the upload was NOT verified against the radio.",
+                file=sys.stderr,
+            )
+            print(
+                f"Upload complete (unverified): {filename} ({total} bytes) → radio {serial}."
+            )
+            return 4
+
+        try:
+            radio.verify(info)
+        except protocol.VerificationError as ve:
+            mode = ve.mode
+            if mode == protocol.VERIFY_FAILURE_SERIAL_MISMATCH:
+                print(
+                    f"ERROR: Verification failed ({mode}). The radio's serial number "
+                    "changed between upload start and verification — the radio may not "
+                    "be the unit just programmed. Do not power-cycle the radio; "
+                    "reconnect and re-run the upload.",
+                    file=sys.stderr,
+                )
+            elif mode in (
+                protocol.VERIFY_FAILURE_STATUS_TIMEOUT,
+                protocol.VERIFY_FAILURE_POST_EOF_TIMEOUT,
+            ):
+                print(
+                    f"ERROR: Verification failed ({mode}). The radio did not respond "
+                    "to the post-upload status query. Radio firmware state is uncertain "
+                    "— do not power-cycle the radio; reconnect and re-run the upload.",
+                    file=sys.stderr,
+                )
+            elif mode == protocol.VERIFY_FAILURE_ANOMALOUS_RESPONSE:
+                print(
+                    f"ERROR: Verification failed ({mode}). The radio reported a "
+                    "non-success status after the upload. Radio firmware state is "
+                    "uncertain — do not power-cycle the radio; reconnect and re-run "
+                    "the upload.",
+                    file=sys.stderr,
+                )
+            elif mode == protocol.VERIFY_FAILURE_MALFORMED_XML:
+                print(
+                    f"ERROR: Verification failed ({mode}). The radio's post-upload "
+                    "status response could not be parsed. Radio firmware state is "
+                    "uncertain — do not power-cycle the radio; reconnect and re-run "
+                    "the upload.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"ERROR: Verification failed ({mode}). {ve}. "
+                    "Do not power-cycle the radio; reconnect and re-run the upload.",
+                    file=sys.stderr,
+                )
+            if args.debug:
+                logger.debug("Verification failed", exc_info=True)
+            return 3  # D-04: verify-failure exit code
+
+        # Verified success path.
+        print(
+            f"✓ Uploaded and verified: {filename} ({total} bytes) → radio {serial}."
         )
-    except RuntimeError as e:
-        err_msg = str(e)
-        pct = state.pct
-        sent = state.sent
-        # Classify the error to choose the right UI-SPEC copy line
-        if "disconnected" in err_msg.lower() or "disconnect" in err_msg.lower():
-            print(
-                "ERROR: Radio disconnected during upload. Reconnect the USB cable and re-run.",
-                file=sys.stderr
-            )
-        elif "timeout" in err_msg.lower() or "stopped responding" in err_msg.lower():
-            print(
-                "ERROR: Radio stopped responding (timeout). Check the connection and re-run.",
-                file=sys.stderr
-            )
-        else:
-            print(
-                f"ERROR: Upload failed at {pct}% ({sent}/{total} bytes). "
-                "Radio firmware may be incomplete — do not power-cycle the radio; "
-                "reconnect and re-run the upload.",
-                file=sys.stderr
-            )
-        # With --debug, surface the underlying RuntimeError text + traceback
-        # so the multi-segment / mid-upload behavior can be diagnosed.
-        if args.debug:
-            print(f"DEBUG underlying error: {err_msg}", file=sys.stderr)
-            logger.debug("Upload failed mid-stream", exc_info=True)
-        return 1
+        return 0
     finally:
         radio.close()
-
-    # ------------------------------------------------------------------
-    # Step 6: Success
-    # ------------------------------------------------------------------
-    print(f"Upload complete: {filename} ({total} bytes) → radio {serial}.")
-    return 0
 
 
 def main(argv=None) -> int:

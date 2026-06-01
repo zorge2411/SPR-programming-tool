@@ -27,6 +27,10 @@ class FakeRadio:
         if self.upload_fail:
             raise self.upload_exc or RuntimeError("Upload failed (mock)")
 
+    def verify(self, initial_info):
+        """No-op for Phase 2 happy-path tests. Phase 3 tests use FakeRadioForVerify."""
+        return None
+
     def close(self):
         self.close_called = True
 
@@ -191,7 +195,7 @@ def test_upload_happy_path(tmp_path, monkeypatch, capsys):
 
     assert exit_code == 0
     captured = capsys.readouterr()
-    assert "Upload complete:" in captured.out
+    assert "✓ Uploaded and verified:" in captured.out
     assert "radio 046932" in captured.out
     assert len(fake_instances) == 1
     assert fake_instances[0].close_called
