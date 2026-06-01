@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: Ready to plan
-last_updated: "2026-05-29T19:31:00.992Z"
+last_updated: "2026-06-01T21:53:19.720Z"
 progress:
-  total_phases: 6
+  total_phases: 7
   completed_phases: 2
-  total_plans: 9
-  completed_plans: 9
+  total_plans: 12
+  completed_plans: 10
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -16,17 +16,18 @@ progress:
 ## Accumulated Context
 
 ### Roadmap Evolution
+
 - Phase 5 added (originally added as Phase 7 via /gsd:add-phase, then moved into Milestone 1 / MVP and renumbered): Extended `--info` Radio Details — parse expanded EP 0x84 status XML from `spr_sus_capture.json` (IPL version, frequency, battery, GPS, loaded files, audio, RF status). Depends on Phase 1 only.
 - Milestone 2 phases renumbered to make room: Testing & Documentation (Phase 5 → Phase 6); Operations & Monitoring (Phase 6 → Phase 7).
 - ROADMAP timeline + Go/No-Go updated: MVP now Phase 1-5 (+3 days), Milestone 2 now Phase 6-7.
 
 ## Current Status
 
-- **Phase**: 02-file-upload-transfer
-- **Current Plan**: 02-05 tasks 1-2 complete; paused at Task 3 (hardware checkpoint)
-- **Progress**: Phase 1 complete, Phase 2 plans 1-4 complete + plan 5 paused at hardware checkpoint
+- **Phase**: 03-status-verification
+- **Current Plan**: 03-02 complete (verify() implementation); 03-03 (CLI wiring) next
+- **Progress**: Phase 1 complete, Phase 2 complete, Phase 3 plans 01-02 done (parallel execution)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-05-29
+- **Last Updated**: 2026-06-01
 
 ## Key Decisions
 
@@ -45,6 +46,7 @@ progress:
 13. **ProgressState dataclass (02-05)**: Mutable progress state shared between on_progress callback and CLI error formatter; enables exact byte-offset failure copy without exception message parsing
 14. **run_upload_with_progress returns ProgressState (02-05)**: State captured before RuntimeError propagates so CLI always has last known sent/total for the failure copy line
 15. **monkeypatch run_upload_with_progress in happy-path test (02-05)**: Avoids rich Console / sys.stdout capsys interaction by bypassing the progress layer in unit tests; CLI success-copy rendering still exercised
+16. **Drain uses raw channel-byte check not classifier (03-02)**: `_drain_post_verify_window()` uses `raw[4:8] == BROADCAST_CHANNEL` directly instead of `_classify_ep84_frame() == "broadcast"` because the Phase 2 classifier's fallback returns "broadcast" for ANY unknown channel, which would wrongly suppress Failed XML on non-NMEA channels
 
 ## Critical Path
 
@@ -90,11 +92,12 @@ progress:
 | 02 | 03 | 90  | 1/1 | 2 |
 | 02 | 04 | 480 | 1/1 | 2 |
 | 02 | 05 | 360 | 2/3 | 3 (hardware checkpoint pending) |
+| 03 | 02 | 480 | 1/1 | 4 |
 
 ## Session Info
 
-- **Stopped at**: 02-05-PLAN.md Task 3 — hardware-gated checkpoint (physical SPR 7800S required)
-- **Last session**: 2026-05-29T19:22:14Z
+- **Stopped at**: Completed 03-02-PLAN.md (verify() GREEN, F4-e..F4-m passing)
+- **Last session**: 2026-06-01T21:51:57Z
 
 ## Next Steps
 
