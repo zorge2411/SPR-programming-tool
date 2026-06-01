@@ -192,3 +192,50 @@ FRAME_COMPOUND_ACK_123 = _make_compound_ack(seq=13, xml_payload=_COMPOUND_ACK_XM
 assert len(FRAME_COMPOUND_ACK_123) == 123, (
     f"FRAME_COMPOUND_ACK_123 must be 123 bytes, got {len(FRAME_COMPOUND_ACK_123)}"
 )
+
+# ---------------------------------------------------------------------------
+# Phase 3 fixtures (verification path — spr_sus_capture.json)
+# ---------------------------------------------------------------------------
+#
+# FRAME_SUS_155_STATUS_RADIO — byte-exact from spr_sus_capture.json frame 155.
+# 249 B total. Outer 8 B header (00 00 00 00 00 02 11 00) + inner 8 B header
+# (23 00 e9 00 00 02 11 00, msg=0x0023 paylen=0xe9=233 channel=00021100)
+# + 233 B of status XML carrying <serial_num>046932</serial_num>,
+# <control_software_version>SPR_RELEASE_B_7_06_00</control_software_version>,
+# and <ipl_software_version>04.05</ipl_software_version>.
+#
+# Used by Wave 1 SPRRadio.verify() tests as the happy-path status response.
+FRAME_SUS_155_STATUS_RADIO = bytes.fromhex(
+    "00000000000211002300e90000021100"  # outer + inner header (16 B)
+    "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d22"
+    "5554462d38223f3e3c7374617475733e3c7265717565737420747970653d"
+    "22726164696f222f3e3c73657269616c5f6e756d3e3034363933323c2f73"
+    "657269616c5f6e756d3e3c636f6e74726f6c5f736f6674776172655f7665"
+    "7273696f6e3e5350525f52454c454153455f425f375f30365f30303c2f63"
+    "6f6e74726f6c5f736f6674776172655f76657273696f6e3e3c69706c5f73"
+    "6f6674776172655f76657273696f6e3e30342e30353c2f69706c5f736f66"
+    "74776172655f76657273696f6e3e3c2f7374617475733e"
+)
+assert len(FRAME_SUS_155_STATUS_RADIO) == 249, (
+    f"FRAME_SUS_155_STATUS_RADIO must be 249 bytes, got {len(FRAME_SUS_155_STATUS_RADIO)}"
+)
+
+# FRAME_SYNTH_FAILED_STATUS — synthesized failure variant of frame 155.
+# No Failed XML appears in either capture (RESEARCH Fact 5); the radio's exact
+# Failed bytes are unobserved. This synth fixture exercises is_failed_response()
+# (code != "0") and the verify-drain anomalous_response branch.
+_SYNTH_FAILED_XML = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b'<response><result code="2" string="Failed"/></response>'
+)
+# paylen LE (uint16) for the inner frame body:
+_SYNTH_PAYLEN = len(_SYNTH_FAILED_XML)
+_SYNTH_PAYLEN_LE = bytes([_SYNTH_PAYLEN & 0xFF, (_SYNTH_PAYLEN >> 8) & 0xFF])
+FRAME_SYNTH_FAILED_STATUS = (
+    bytes.fromhex("0000000000021100")          # outer 8 B header
+    + bytes.fromhex("0100") + _SYNTH_PAYLEN_LE  # inner: msg=0x0001, paylen LE
+    + bytes.fromhex("00021100")                # inner channel
+    + _SYNTH_FAILED_XML                        # payload
+)
+assert b'code="2"' in FRAME_SYNTH_FAILED_STATUS
+assert b'Failed' in FRAME_SYNTH_FAILED_STATUS
