@@ -758,3 +758,151 @@ def test_compound_ack_mid_segment_does_not_restart(mock_radio, tmp_path):
     assert len(write_calls) == 27, (
         f"Expected 27 writes (20 chunks, no restart), got {len(write_calls)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — F4-e..F4-m (SPRRadio.verify() unit tests, mock-driven)
+#
+# These tests are RED until Wave 1 (plan 03-02) implements SPRRadio.verify().
+# They define the contract: name, signature, raise modes, no device re-open.
+# ---------------------------------------------------------------------------
+
+import pytest as _pytest
+from tests.fixtures import (
+    FRAME_SUS_155_STATUS_RADIO,
+    FRAME_SYNTH_FAILED_STATUS,
+)
+
+
+def _make_radio_with_dev(mock_radio):
+    """Helper — build an SPRRadio whose .dev is the conftest mock (no real connect)."""
+    radio = SPRRadio(timeout_ms=3000)
+    radio.dev = mock_radio
+    return radio
+
+
+def test_verify_happy_path(mock_radio):
+    """F4-e — status response matches initial info; drain times out cleanly -> no raise."""
+    radio = _make_radio_with_dev(mock_radio)
+    # Seed: status response then drain timeout (None sentinel -> USBTimeoutError).
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([FRAME_SUS_155_STATUS_RADIO, None])
+    initial = {
+        "serial_num": "046932",
+        "control_software_version": "SPR_RELEASE_B_7_06_00",
+    }
+    radio.verify(initial)  # MUST NOT raise
+
+
+def test_verify_serial_mismatch(mock_radio):
+    """F4-f — post serial differs -> VerificationError(serial_mismatch)."""
+    radio = _make_radio_with_dev(mock_radio)
+    # Synthesize a status response with serial 146932 instead of 046932.
+    mismatched = FRAME_SUS_155_STATUS_RADIO.replace(b"046932", b"146932", 1)
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([mismatched, None])
+    initial = {"serial_num": "046932", "control_software_version": ""}
+    with _pytest.raises(protocol.VerificationError) as exc_info:
+        radio.verify(initial)
+    assert exc_info.value.mode == protocol.VERIFY_FAILURE_SERIAL_MISMATCH
+
+
+def test_verify_leading_zero_mismatch(mock_radio):
+    """F4-g — Pitfall 2: leading-zero string compare ("046932" vs "46932") must fail.
+
+    int("046932") == int("46932") in Python — an int compare would silently MASK
+    this mismatch. verify MUST use string compare per Phase 1 D-10.
+    """
+    radio = _make_radio_with_dev(mock_radio)
+    # Replace the literal byte sequence for the serial in the XML payload.
+    # The fixture contains "<serial_num>046932</serial_num>". Patch to "46932 ".
+    # Same-length substitution preserves the inner header's paylen field.
+    no_lz = FRAME_SUS_155_STATUS_RADIO.replace(
+        b"<serial_num>046932</serial_num>",
+        b"<serial_num>46932</serial_num> ", 1
+    )
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([no_lz, None])
+    initial = {"serial_num": "046932", "control_software_version": ""}
+    with _pytest.raises(protocol.VerificationError) as exc_info:
+        radio.verify(initial)
+    assert exc_info.value.mode == protocol.VERIFY_FAILURE_SERIAL_MISMATCH
+
+
+def test_verify_status_timeout(mock_radio):
+    """F4-h — status read times out -> VerificationError(status_timeout)."""
+    radio = _make_radio_with_dev(mock_radio)
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.append(None)  # immediate timeout
+    initial = {"serial_num": "046932", "control_software_version": ""}
+    with _pytest.raises(protocol.VerificationError) as exc_info:
+        radio.verify(initial)
+    assert exc_info.value.mode == protocol.VERIFY_FAILURE_STATUS_TIMEOUT
+
+
+def test_verify_malformed_xml(mock_radio):
+    """F4-i — status response unparseable -> VerificationError(malformed_xml)."""
+    radio = _make_radio_with_dev(mock_radio)
+    # Garbage bytes that contain no <?xml document
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([b"\x00" * 64, None])
+    initial = {"serial_num": "046932", "control_software_version": ""}
+    with _pytest.raises(protocol.VerificationError) as exc_info:
+        radio.verify(initial)
+    assert exc_info.value.mode == protocol.VERIFY_FAILURE_MALFORMED_XML
+
+
+def test_verify_anomalous_drain(mock_radio):
+    """F4-j — drain sees Failed XML (code != 0) -> VerificationError(anomalous_response)."""
+    radio = _make_radio_with_dev(mock_radio)
+    mock_radio._read_queue.clear()
+    # Happy status, then Failed XML during drain.
+    mock_radio._read_queue.extend([FRAME_SUS_155_STATUS_RADIO, FRAME_SYNTH_FAILED_STATUS, None])
+    initial = {"serial_num": "046932", "control_software_version": "SPR_RELEASE_B_7_06_00"}
+    with _pytest.raises(protocol.VerificationError) as exc_info:
+        radio.verify(initial)
+    assert exc_info.value.mode == protocol.VERIFY_FAILURE_ANOMALOUS_RESPONSE
+
+
+def test_verify_drain_skips_gps_broadcast(mock_radio):
+    """F4-k — drain sees GPS broadcast (channel 00 02 0e 00) then timeout -> no raise (Pitfall 3)."""
+    radio = _make_radio_with_dev(mock_radio)
+    mock_radio._read_queue.clear()
+    # Happy status, then NMEA broadcast (must be skipped), then drain timeout.
+    mock_radio._read_queue.extend([FRAME_SUS_155_STATUS_RADIO, FRAME_NMEA_BROADCAST, None])
+    initial = {"serial_num": "046932", "control_software_version": "SPR_RELEASE_B_7_06_00"}
+    radio.verify(initial)  # MUST NOT raise
+
+
+def test_verify_without_connect_raises():
+    """F4-l — Pitfall 5: verify() before connect() -> RuntimeError, NOT AttributeError."""
+    radio = SPRRadio(timeout_ms=3000)
+    assert radio.dev is None
+    with _pytest.raises(RuntimeError) as exc_info:
+        radio.verify({"serial_num": "046932", "control_software_version": ""})
+    assert "no open device" in str(exc_info.value).lower() or \
+           "connect" in str(exc_info.value).lower()
+
+
+def test_verify_reuses_open_device(mock_radio, monkeypatch):
+    """F4-m — D-07: verify() must NOT call find_radio / setup_device / cdc_handshake."""
+    radio = _make_radio_with_dev(mock_radio)
+    mock_radio._read_queue.clear()
+    mock_radio._read_queue.extend([FRAME_SUS_155_STATUS_RADIO, None])
+
+    called = {"find_radio": 0, "setup_device": 0, "cdc_handshake": 0, "read_device_info": 0}
+
+    def _track(name):
+        def _fake(*args, **kwargs):
+            called[name] += 1
+            raise AssertionError(f"verify() must not call {name}() — D-07")
+        return _fake
+
+    monkeypatch.setattr(radio, "find_radio", _track("find_radio"))
+    monkeypatch.setattr(radio, "setup_device", _track("setup_device"))
+    monkeypatch.setattr(radio, "cdc_handshake", _track("cdc_handshake"))
+    monkeypatch.setattr(radio, "read_device_info", _track("read_device_info"))
+
+    initial = {"serial_num": "046932", "control_software_version": "SPR_RELEASE_B_7_06_00"}
+    radio.verify(initial)
+    assert called == {"find_radio": 0, "setup_device": 0, "cdc_handshake": 0, "read_device_info": 0}

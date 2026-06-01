@@ -185,3 +185,57 @@ def parse_status(xml_text: str) -> dict:
         "serial_num": str(serial_elem.text),
         "control_software_version": str(version_text)
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 verification constants and helpers (D-04 / D-08)
+# ---------------------------------------------------------------------------
+import re as _re  # local re import — keep module top untouched
+
+# Active status round-trip budget for SPRRadio.verify(). 5000 ms is ~165x the
+# observed status RTT (~30 ms in spr_sus_capture.json) — generous default,
+# field-tunable via the existing --timeout flag.
+VERIFY_TIMEOUT_MS = 5000
+
+# Bounded passive-read window after the status response. 1000 ms covers the
+# observed 1 Hz GPS broadcast cadence (skipped via _classify_ep84_frame).
+VERIFY_DRAIN_WINDOW_MS = 1000
+
+# Named failure modes (D-04). Strings — keep these exact; CLI error copy and
+# any future Phase 4 logging will key on these literals.
+VERIFY_FAILURE_SERIAL_MISMATCH    = "serial_mismatch"
+VERIFY_FAILURE_STATUS_TIMEOUT     = "status_timeout"
+VERIFY_FAILURE_POST_EOF_TIMEOUT   = "post_eof_timeout"
+VERIFY_FAILURE_ANOMALOUS_RESPONSE = "anomalous_response"
+VERIFY_FAILURE_MALFORMED_XML      = "malformed_xml"
+
+# Regex compiled once at import. Matches `code="N"` where N is one or more digits.
+_CODE_PATTERN = _re.compile(rb'code="(\d+)"')
+
+
+def is_failed_response(raw: bytes) -> bool:
+    """Return True iff the EP 0x84 response contains a <result code="X"/> with X != 0.
+
+    Returns False when no code attribute is present (no opinion — not a failure
+    indicator). Mirrors is_succeeded_response() but detects failure via a non-zero
+    code value rather than absence of "Succeeded" (per RESEARCH Fact 6: the radio
+    can emit <result code="0" /> without a string attribute, so absence of
+    "Succeeded" is NOT a reliable failure indicator).
+    """
+    for m in _CODE_PATTERN.finditer(raw):
+        if m.group(1) != b"0":
+            return True
+    return False
+
+
+class VerificationError(RuntimeError):
+    """Raised by SPRRadio.verify() with a named failure mode.
+
+    The `mode` attribute is one of the VERIFY_FAILURE_* constants above and is
+    consumed by the CLI to choose the named-mode error copy line (D-04).
+    """
+    def __init__(self, mode: str, detail: str | None = None) -> None:
+        self.mode = mode
+        self.detail = detail
+        message = f"verify failed: {mode}" + (f" — {detail}" if detail else "")
+        super().__init__(message)
