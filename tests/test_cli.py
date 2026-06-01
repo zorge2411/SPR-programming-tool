@@ -221,3 +221,139 @@ def test_upload_abort_on_no_confirm(tmp_path, monkeypatch, capsys):
     assert len(fake_instances) == 1
     assert len(fake_instances[0].send_file_calls) == 0
     assert fake_instances[0].close_called
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — F4-n..F4-q (CLI --skip-verify, exit codes, copy)
+#
+# These tests are RED until Wave 2 (plan 03-03) wires verify into _run_upload.
+# ---------------------------------------------------------------------------
+
+import pytest as _pytest
+import os as _os
+import sys as _sys
+import tempfile as _tempfile
+from spr_tool import protocol
+
+
+class FakeRadioForVerify(FakeRadio):
+    """Extends FakeRadio with a verify() method whose behavior is configurable."""
+    def __init__(self, verify_fail_mode=None, **kwargs):
+        super().__init__(**kwargs)
+        self.verify_fail_mode = verify_fail_mode
+        self.verify_calls = 0
+
+    def verify(self, initial_info):
+        self.verify_calls += 1
+        if self.verify_fail_mode is not None:
+            raise protocol.VerificationError(self.verify_fail_mode, "synthesized in test")
+
+
+def _write_temp_hcpa(content: bytes = b"x" * 200_000) -> str:
+    """Write a temp .hcpa file (size within size-sanity bounds) and return its path."""
+    fd, path = _tempfile.mkstemp(suffix=".hcpa")
+    with _os.fdopen(fd, "wb") as f:
+        f.write(content)
+    return path
+
+
+def test_upload_skip_verify_exit_4(monkeypatch, capsys):
+    """F4-n — --skip-verify causes exit code 4, verify() never called."""
+    instances = []
+    def _mkradio(timeout_ms=3000):
+        r = FakeRadioForVerify(timeout_ms=timeout_ms)
+        instances.append(r)
+        return r
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", _mkradio)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    path = _write_temp_hcpa()
+    try:
+        exit_code = main(["upload", "--upload", path, "--skip-verify"])
+    finally:
+        _os.unlink(path)
+    assert exit_code == 4, f"expected exit 4 for --skip-verify, got {exit_code}"
+    assert len(instances) == 1
+    assert instances[0].verify_calls == 0, "verify() must not be called with --skip-verify"
+
+
+@_pytest.mark.parametrize("mode,exit_expected", [
+    (protocol.VERIFY_FAILURE_SERIAL_MISMATCH,    3),
+    (protocol.VERIFY_FAILURE_STATUS_TIMEOUT,     3),
+    (protocol.VERIFY_FAILURE_ANOMALOUS_RESPONSE, 3),
+    (protocol.VERIFY_FAILURE_MALFORMED_XML,      3),
+])
+def test_upload_verify_failure_modes(monkeypatch, capsys, mode, exit_expected):
+    """F4-o — every verify failure mode returns exit 3 + names the mode on stderr."""
+    def _mkradio(timeout_ms=3000):
+        return FakeRadioForVerify(timeout_ms=timeout_ms, verify_fail_mode=mode)
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", _mkradio)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    path = _write_temp_hcpa()
+    try:
+        exit_code = main(["upload", "--upload", path])
+    finally:
+        _os.unlink(path)
+    captured = capsys.readouterr()
+    assert exit_code == exit_expected, f"mode {mode}: expected exit {exit_expected}, got {exit_code}"
+    assert mode in captured.err, f"mode {mode}: stderr must name the failure mode; got: {captured.err}"
+    assert "ERROR:" in captured.err
+    assert "do not power-cycle" in captured.err.lower() or \
+           "do not power cycle" in captured.err.lower(), \
+           "stderr must include the DO NOT POWER CYCLE language (D-04)"
+
+
+def test_upload_verify_success_copy(monkeypatch, capsys):
+    """F4-p — successful verify prints '✓ Uploaded and verified: ... → radio 046932.' (leading zero)."""
+    def _mkradio(timeout_ms=3000):
+        return FakeRadioForVerify(timeout_ms=timeout_ms)  # verify passes
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", _mkradio)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    path = _write_temp_hcpa()
+    try:
+        exit_code = main(["upload", "--upload", path])
+    finally:
+        _os.unlink(path)
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "✓ Uploaded and verified" in captured.out
+    assert "radio 046932" in captured.out
+    assert "radio 46932" not in captured.out  # leading zero must survive
+
+
+def test_skip_verify_warns_stderr(monkeypatch, capsys):
+    """F4-q — Pitfall 6: --skip-verify is NOT silent; stderr WARNING required."""
+    def _mkradio(timeout_ms=3000):
+        return FakeRadioForVerify(timeout_ms=timeout_ms)
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", _mkradio)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    path = _write_temp_hcpa()
+    try:
+        main(["upload", "--upload", path, "--skip-verify"])
+    finally:
+        _os.unlink(path)
+    captured = capsys.readouterr()
+    assert "WARNING" in captured.err
+    assert "--skip-verify" in captured.err or "skip-verify" in captured.err.lower()
+
+
+def test_upload_midstream_runtimeerror_exit_2(monkeypatch, capsys):
+    """RED stub — Phase 2 exit-code-2 tightening (D-04).
+
+    The mid-upload RuntimeError catch in cli._run_upload currently returns 1.
+    Plan 03-03 changes it to return 2 per D-04 (exit 2 = upload failure).
+    This stub defines the contract; Wave 2 (03-03) makes it GREEN.
+    """
+    def _mkradio(timeout_ms=3000):
+        r = FakeRadio(timeout_ms=timeout_ms, upload_fail=True,
+                      upload_exc=RuntimeError("mid-upload disconnect"))
+        return r
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", _mkradio)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    path = _write_temp_hcpa()
+    try:
+        exit_code = main(["upload", "--upload", path])
+    finally:
+        _os.unlink(path)
+    assert exit_code == 2, (
+        f"expected exit 2 for mid-upload RuntimeError (D-04), got {exit_code}"
+    )
