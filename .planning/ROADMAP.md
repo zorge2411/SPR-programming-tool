@@ -123,6 +123,12 @@ Plans:
 - User can close/reopen tool without data loss
 - Errors are clear and actionable
 
+**Plans:** 3 plans in 3 waves
+Plans:
+- [ ] 04-01-PLAN.md — Foundation: logging_config.py, audit_trail.py module with record/read/format functions, JSON escaping tests (Wave 1, TDD)
+- [ ] 04-02-PLAN.md — Integration: USB disconnection detection (errno 19), CLI audit trail recording (7 outcome paths), confirmation dialog + reconnect workflow (Wave 2, TDD)
+- [ ] 04-03-PLAN.md — Polish: Public API exports (__init__.py), README.md error recovery, TROUBLESHOOTING.md FAQ, finalize pyproject.toml (Wave 3)
+
 ---
 
 ### Phase 5: Extended `--info` Radio Details
