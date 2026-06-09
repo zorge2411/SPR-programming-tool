@@ -187,6 +187,155 @@ def parse_status(xml_text: str) -> dict:
     }
 
 
+def _safe_text(elem) -> str | None:
+    """
+    Extract text from an XML element, returning None if absent or empty.
+
+    Takes an optional element (result of ET.find() which returns None when
+    the element is absent). Returns element.text as a string if present and
+    non-empty, else None. Never raises an exception.
+
+    Examples:
+        _safe_text(root.find("frequency")) -> "405.000" or None
+        _safe_text(None) -> None
+        _safe_text(empty_elem) -> None  (when element has no text)
+    """
+    if elem is None:
+        return None
+    text = elem.text
+    if text is None or text.strip() == "":
+        return None
+    return str(text)
+
+
+def parse_extended_status(xml_text: str) -> dict:
+    """
+    Extract all curated fields from EP 0x84 status XML (Phase 5 D-03).
+
+    Accepts raw XML text from an EP 0x84 status response, strips leading
+    UTF-8 BOM and whitespace, parses with ElementTree, and extracts all
+    42 curated fields across 7 categories.
+
+    Mandatory fields:
+        serial_num \u2014 raises ValueError if absent or empty
+
+    Optional fields (41 total across 7 categories):
+        Firmware (2):   control_software_version, ipl_software_version
+        Network (11):   net_name, frequency, bandwidth, radio_mode,
+                        covert_mode, beacon_mode, plain_text_mode,
+                        relay_net, active_relay, role_id, echelon_id
+        Battery (8):    battery_id, voltage, temperature, design_capacity,
+                        nominal_available_capacity, last_measured_discharge,
+                        compensated_available_capacity, li_ion
+        GPS (3):        gps_fix, horizontal_accuracy, space_vehicle_info
+        RF (4):         signal_strength, tx_status, rx_status, power
+        Loaded Files (7): fill_file_details, key_file_details,
+                        role_file_details, system_config_file_details,
+                        cam_vector_file_details, crypto, modem
+        Audio (6):      headset, usbaudio, vol, alc, mic, sidetone
+
+    All optional fields return None when absent from the XML \u2014 no exceptions
+    raised for missing optional elements (D-02). Leading zeros in string
+    fields are preserved (no int() coercion) (D-10).
+
+    Args:
+        xml_text: Raw XML string from EP 0x84 response.
+
+    Returns:
+        dict with exactly 42 keys (1 mandatory + 41 optional).
+        Values are str or None (None means field absent in radio response).
+
+    Raises:
+        ValueError: If XML is malformed (cannot be parsed), or if the
+                    mandatory <serial_num> element is absent or empty.
+
+    Example:
+        parse_extended_status('<status><serial_num>046932</serial_num></status>')
+        -> {'serial_num': '046932', 'frequency': None, 'voltage': None, ...}
+    """
+    xml_text = xml_text.lstrip("\ufeff").strip()
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        raise ValueError(f"Status XML parsing error: {e}") from e
+
+    # Mandatory field \u2014 raise if absent (mirrors parse_status behaviour)
+    serial_elem = root.find("serial_num")
+    if serial_elem is None or not serial_elem.text:
+        raise ValueError("status response missing <serial_num> element (EP 0x84)")
+
+    result: dict = {}
+
+    # --- Mandatory ---
+    result["serial_num"] = str(serial_elem.text)
+
+    # --- Firmware (2) ---
+    result["control_software_version"] = _safe_text(root.find("control_software_version"))
+    result["ipl_software_version"] = _safe_text(root.find("ipl_software_version"))
+
+    # --- Network (11) ---
+    result["net_name"] = _safe_text(root.find("net_name"))
+    result["frequency"] = _safe_text(root.find("frequency"))
+    result["bandwidth"] = _safe_text(root.find("bandwidth"))
+    result["radio_mode"] = _safe_text(root.find("radio_mode"))
+    result["covert_mode"] = _safe_text(root.find("covert_mode"))
+    result["beacon_mode"] = _safe_text(root.find("beacon_mode"))
+    result["plain_text_mode"] = _safe_text(root.find("plain_text_mode"))
+    result["relay_net"] = _safe_text(root.find("relay_net"))
+    result["active_relay"] = _safe_text(root.find("active_relay"))
+    result["role_id"] = _safe_text(root.find("role_id"))
+    result["echelon_id"] = _safe_text(root.find("echelon_id"))
+
+    # --- Battery (8) ---
+    result["battery_id"] = _safe_text(root.find("battery_id"))
+    result["voltage"] = _safe_text(root.find("voltage"))
+    result["temperature"] = _safe_text(root.find("temperature"))
+    result["design_capacity"] = _safe_text(root.find("design_capacity"))
+    result["nominal_available_capacity"] = _safe_text(root.find("nominal_available_capacity"))
+    result["last_measured_discharge"] = _safe_text(root.find("last_measured_discharge"))
+    result["compensated_available_capacity"] = _safe_text(root.find("compensated_available_capacity"))
+    result["li_ion"] = _safe_text(root.find("li_ion"))
+
+    # --- GPS (3) ---
+    result["gps_fix"] = _safe_text(root.find("gps_fix"))
+    result["horizontal_accuracy"] = _safe_text(root.find("horizontal_accuracy"))
+    # space_vehicle_info may contain child elements (GPS satellite list)
+    # Strategy: if element has children, return count as string;
+    #           if element has text, return text; if absent, return None.
+    sv_elem = root.find("space_vehicle_info")
+    if sv_elem is not None and len(sv_elem) > 0:
+        result["space_vehicle_info"] = str(len(sv_elem))
+    elif sv_elem is not None:
+        result["space_vehicle_info"] = _safe_text(sv_elem)
+    else:
+        result["space_vehicle_info"] = None
+
+    # --- RF (4) ---
+    result["signal_strength"] = _safe_text(root.find("signal_strength"))
+    result["tx_status"] = _safe_text(root.find("tx_status"))
+    result["rx_status"] = _safe_text(root.find("rx_status"))
+    result["power"] = _safe_text(root.find("power"))
+
+    # --- Loaded Files (7) ---
+    result["fill_file_details"] = _safe_text(root.find("fill_file_details"))
+    result["key_file_details"] = _safe_text(root.find("key_file_details"))
+    result["role_file_details"] = _safe_text(root.find("role_file_details"))
+    result["system_config_file_details"] = _safe_text(root.find("system_config_file_details"))
+    result["cam_vector_file_details"] = _safe_text(root.find("cam_vector_file_details"))
+    result["crypto"] = _safe_text(root.find("crypto"))
+    result["modem"] = _safe_text(root.find("modem"))
+
+    # --- Audio (6) ---
+    result["headset"] = _safe_text(root.find("headset"))
+    result["usbaudio"] = _safe_text(root.find("usbaudio"))
+    result["vol"] = _safe_text(root.find("vol"))
+    result["alc"] = _safe_text(root.find("alc"))
+    result["mic"] = _safe_text(root.find("mic"))
+    result["sidetone"] = _safe_text(root.find("sidetone"))
+
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Phase 3 verification constants and helpers (D-04 / D-08)
 # ---------------------------------------------------------------------------
