@@ -75,6 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
             "stderr WARNING — the upload is not silent about being unverified."
         ),
     )
+    upload_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip the confirmation prompt (useful for scripts and non-interactive environments)."
+    )
 
     return parser
 
@@ -376,11 +381,15 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
     # ------------------------------------------------------------------
     # Step 4: Confirmation prompt (default No, leading zeros preserved)
     # ------------------------------------------------------------------
-    try:
-        confirmed = upload_ui.confirm_upload(serial)
-    except Exception:
-        radio.close()
-        raise
+    # Check --yes flag first; if set, skip prompt (useful for scripts/non-TTY)
+    if getattr(args, "yes", False):
+        confirmed = True
+    else:
+        try:
+            confirmed = upload_ui.confirm_upload(serial)
+        except Exception:
+            radio.close()
+            raise
 
     if not confirmed:
         print("Upload cancelled.")
