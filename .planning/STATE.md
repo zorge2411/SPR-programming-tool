@@ -3,11 +3,11 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: Phase 5 Context Gathered - Ready for Planning
-last_updated: "2026-06-09T16:15:00.000Z"
+last_updated: "2026-06-09T08:49:53.622Z"
 progress:
   total_phases: 7
   completed_phases: 4
-  total_plans: 13
+  total_plans: 18
   completed_plans: 16
 ---
 
@@ -55,6 +55,9 @@ progress:
 22. **Custom AuditTrailHandler over python-json-logger library (04-01)**: Direct control over JSON structure, simpler debugging, avoids library complexity. Custom handler is 90 lines vs ~500 lines of library code; tests remain consistent.
 23. **errno 19 detection in USB helpers (04-02)**: Detect disconnection (LIBUSB_ERROR_NOT_FOUND) in _ep_write/_ep_read, not just send_file(). Ensures consistent error messaging for both upload and verification phases. RuntimeError message must include "disconnected" for CLI error mapping.
 24. **7 outcome paths in CLI audit trail (04-02)**: Record ALL upload attempts, not just successes. Exit codes match D-04: 0 (success/decline), 1 (validation/connect fail), 2 (upload error), 3 (verify error), 4 (skip-verify). Enables monitoring and error recovery.
+25. **Battery fields nested under li_ion XML wrapper (05-01)**: parse_extended_status must use `root.find('li_ion').find('voltage')` not `root.find('voltage')`. All 8 battery fields are children of the `<li_ion>` container element in the real radio status XML.
+26. **gps_fix and horizontal_accuracy use XML value attribute not text (05-01)**: `<gps_fix value="0"/>` — parser must use `.get("value")` not `.text`. This is the real capture format from spr_sus_capture.json frame 164.
+27. **Extended status fixture synthesized from real+representative values (05-01)**: Radio sends separate typed status responses (radio/net_change/battery/gps/mission). Fixture combines real values from frames 154/174/178/164/116+132 with synthesized Audio fields (not in capture).
 
 ## Critical Path
 
@@ -106,11 +109,12 @@ progress:
 | 04 | 01 | 120 | 3/3 | 5 |
 | 04 | 02 | 300 | 4/4 | 3 |
 | 04 | 03 | 180 | 4/4 | 4 |
+| Phase 05 P01 | 25 | 1 tasks | 2 files |
 
 ## Session Info
 
-- **Stopped at**: Phase 5 context gathered — user decisions captured in 05-CONTEXT.md. Output format (compact default + --detailed), field handling (unavailable vs omit), coverage (curated essential), code split (parse in protocol.py, present in cli.py)
-- **Last session**: 2026-06-09T16:15:00Z
+- **Stopped at**: Completed 05-01-PLAN.md — extended_status_frame fixture added to tests/conftest.py and tests/fixtures.py
+- **Last session**: 2026-06-09T00:00:00Z
 
 ## Next Steps
 

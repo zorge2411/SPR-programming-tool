@@ -180,10 +180,10 @@ this extends). No dependency on Phases 2-4.
   crashes or empty rows.
 - All new parsing covered by byte-exact tests against `spr_sus_capture.json` fixtures.
 
-**Plans:** 3 plans
+**Plans:** 1/3 plans executed
 
 Plans:
-- [ ] 05-01-PLAN.md — Wave 1: Research & Setup — Extract extended status XML from spr_sus_capture.json, create extended_status_frame fixture with all D-03 categories (tests/conftest.py, tests/fixtures.py)
+- [x] 05-01-PLAN.md — Wave 1: Research & Setup — Extract extended status XML from spr_sus_capture.json, create extended_status_frame fixture with all D-03 categories (tests/conftest.py, tests/fixtures.py)
 - [ ] 05-02-PLAN.md — Wave 1: Core Parser Implementation — Implement parse_extended_status() in protocol.py, extract all 30+ curated fields, handle optional fields gracefully, unit tests (tests/test_protocol.py)
 - [ ] 05-03-PLAN.md — Wave 2: Driver & CLI Integration — Extend SPRRadio.read_device_info() to use new parser, add --detailed flag in cli.py, implement print_detailed_info() formatter with NO_COLOR support, integration tests (tests/test_cli.py)
 
