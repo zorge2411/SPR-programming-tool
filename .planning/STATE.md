@@ -23,9 +23,9 @@ progress:
 
 ## Current Status
 
-- **Phase**: 04-logging-polish — IN PROGRESS (Wave 1 complete)
-- **Current Plan**: 04-01 COMPLETE (logging infrastructure foundation)
-- **Progress**: Phase 1-3 complete; Phase 4 Wave 1 complete (04-01 done); Phase 4 Wave 2-3 pending
+- **Phase**: 04-logging-polish — IN PROGRESS (Wave 1-2 complete)
+- **Current Plan**: 04-02 COMPLETE (audit trail CLI wiring + disconnection recovery)
+- **Progress**: Phase 1-3 complete; Phase 4 Wave 1-2 complete (04-01, 04-02 done); Phase 4 Wave 3 pending
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-06-09
 
@@ -53,6 +53,8 @@ progress:
 20. **Hardware UAT on radio 047507 (03-03)**: Plan specified 046932; unit available was 047507 (same model SPR 7800S). Leading-zero preservation validated on 047507. File was 586733 bytes (not 601112 — same filename, different version). Both F4-r and F4-s PASS.
 21. **Audit-prefixed LogRecord fields (04-01)**: LogRecord has reserved attributes like `filename`, `pathname`, `lineno`. To avoid KeyError when passing extra dict to logger.info(), use audit_* prefix (audit_filename, audit_serial_num, etc.). Handler renames them back in JSON (timestamp, serial_num, etc.) for storage.
 22. **Custom AuditTrailHandler over python-json-logger library (04-01)**: Direct control over JSON structure, simpler debugging, avoids library complexity. Custom handler is 90 lines vs ~500 lines of library code; tests remain consistent.
+23. **errno 19 detection in USB helpers (04-02)**: Detect disconnection (LIBUSB_ERROR_NOT_FOUND) in _ep_write/_ep_read, not just send_file(). Ensures consistent error messaging for both upload and verification phases. RuntimeError message must include "disconnected" for CLI error mapping.
+24. **7 outcome paths in CLI audit trail (04-02)**: Record ALL upload attempts, not just successes. Exit codes match D-04: 0 (success/decline), 1 (validation/connect fail), 2 (upload error), 3 (verify error), 4 (skip-verify). Enables monitoring and error recovery.
 
 ## Critical Path
 
