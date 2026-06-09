@@ -239,3 +239,134 @@ FRAME_SYNTH_FAILED_STATUS = (
 )
 assert b'code="2"' in FRAME_SYNTH_FAILED_STATUS
 assert b'Failed' in FRAME_SYNTH_FAILED_STATUS
+
+# ---------------------------------------------------------------------------
+# Phase 5 fixtures (extended --info status parsing — spr_sus_capture.json)
+# ---------------------------------------------------------------------------
+#
+# EXTENDED_STATUS_XML_DECODED — decoded XML string for the extended_status_frame fixture.
+# This is the human-readable form of the 1639-byte XML payload at offset 16 of the
+# extended_status_frame fixture defined in conftest.py.
+#
+# Source: Synthesized from real spr_sus_capture.json data (frames 116, 154, 164, 174, 178)
+# with representative values added for Audio and RF fields not observed in the capture.
+#
+# D-03 Field Coverage:
+#
+#   Firmware (2 fields):
+#     control_software_version: "SPR_RELEASE_B_7_06_00"   [real, frame 154]
+#     ipl_software_version:     "04.05"                   [real, frame 154 — leading zero preserved]
+#
+#   Network (11 fields):
+#     net_name:       "GF1DEL"       [real, frame 174]
+#     frequency:      "367400000"    [real, frame 174 — raw Hz value as string]
+#     bandwidth:      "wide500"      [real, frame 174]
+#     radio_mode:     "xxxx5x"       [real, frame 174]
+#     covert_mode:    "false"        [real, frame 174]
+#     beacon_mode:    "false"        [real, frame 174]
+#     plain_text_mode:"false"        [real, frame 174]
+#     relay_net:      "true"         [real, frame 174]
+#     active_relay:   "false"        [real, frame 174]
+#     role_id:        "46932"        [real, frame 116 mission]
+#     echelon_id:     ""             [real, frame 116 — empty on this radio]
+#
+#   Battery (8 fields — nested under <li_ion> wrapper in the XML):
+#     battery_id:                    "5802FF4CFFFFFFFF"  [real, frame 178]
+#     voltage:                       "3720"              [real, frame 178 — millivolts as string]
+#     temperature:                   "2994"              [real, frame 178]
+#     design_capacity:               "7750"              [real, frame 178]
+#     nominal_available_capacity:    "62"                [real, frame 178]
+#     last_measured_discharge:       "7325"              [real, frame 178]
+#     compensated_available_capacity:"4549"              [real, frame 178]
+#     li_ion:                        (the <li_ion> wrapper element contains all above fields)
+#
+#   GPS (3 fields):
+#     space_vehicle_info:  <satellite svid="4" cno="22"/> <satellite svid="9" cno="27"/>
+#                          [real, frame 164 — 2 child elements, svid/cno as XML attributes]
+#     gps_fix:             attribute value="0"            [real, frame 164 — NOT text content]
+#     horizontal_accuracy: attribute value="0"            [real, frame 164 — NOT text content]
+#
+#   RF (4 fields):
+#     signal_strength: "-85"    [synthesized — not in capture]
+#     tx_status:       "idle"   [synthesized — not in capture]
+#     rx_status:       "active" [synthesized — not in capture]
+#     power:           "3"      [real, frame 174 net_change — power level]
+#
+#   Loaded Files (7 fields):
+#     fill_file_details:            ""                             [real, frame 116 — empty]
+#     key_file_details:             "Default keys file"            [real, frame 116]
+#     role_file_details:            ""                             [real, frame 116 — empty]
+#     system_config_file_details:   "calibrated system file"       [real, frame 116]
+#     cam_vector_file_details:      "default CAM vector file"      [real, frame 116]
+#     crypto:                       "loaded"                       [synthesized — not in capture]
+#     modem:                        "loaded"                       [synthesized — not in capture]
+#
+#   Audio (6 fields) — all synthesized (audio status not observed in spr_sus_capture.json):
+#     headset:  "enabled"
+#     usbaudio: "disabled"
+#     vol:      "75"
+#     alc:      "enabled"
+#     mic:      "enabled"
+#     sidetone: "50"
+#
+# IMPORTANT STRUCTURAL NOTES FOR PARSER IMPLEMENTATION (parse_extended_status in 05-02):
+#   1. Battery fields are nested: root.find("li_ion") -> li_ion.find("voltage") etc.
+#      The "li_ion" field in D-03 refers to the wrapper element itself.
+#   2. gps_fix and horizontal_accuracy store values in XML attributes, NOT text:
+#      root.find("gps_fix").get("value") not .text
+#   3. space_vehicle_info contains child <satellite> elements (count them for display).
+#   4. echelon_id, fill_file_details, role_file_details have empty text (present but empty).
+#
+EXTENDED_STATUS_XML_DECODED = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<status>'
+    '<request type="radio"/>'
+    '<serial_num>046932</serial_num>'
+    '<control_software_version>SPR_RELEASE_B_7_06_00</control_software_version>'
+    '<ipl_software_version>04.05</ipl_software_version>'
+    '<net_name>GF1DEL</net_name>'
+    '<frequency>367400000</frequency>'
+    '<bandwidth>wide500</bandwidth>'
+    '<radio_mode>xxxx5x</radio_mode>'
+    '<covert_mode>false</covert_mode>'
+    '<beacon_mode>false</beacon_mode>'
+    '<plain_text_mode>false</plain_text_mode>'
+    '<relay_net>true</relay_net>'
+    '<active_relay>false</active_relay>'
+    '<role_id>46932</role_id>'
+    '<echelon_id></echelon_id>'
+    '<signal_strength>-85</signal_strength>'
+    '<tx_status>idle</tx_status>'
+    '<rx_status>active</rx_status>'
+    '<power>3</power>'
+    '<li_ion>'
+    '<status>ok</status>'
+    '<temperature>2994</temperature>'
+    '<battery_id>5802FF4CFFFFFFFF</battery_id>'
+    '<nominal_available_capacity>62</nominal_available_capacity>'
+    '<last_measured_discharge>7325</last_measured_discharge>'
+    '<compensated_available_capacity>4549</compensated_available_capacity>'
+    '<design_capacity>7750</design_capacity>'
+    '<voltage>3720</voltage>'
+    '</li_ion>'
+    '<space_vehicle_info>'
+    '<satellite svid="4" cno="22"/>'
+    '<satellite svid="9" cno="27"/>'
+    '</space_vehicle_info>'
+    '<gps_fix value="0"/>'
+    '<horizontal_accuracy value="0"/>'
+    '<fill_file_details></fill_file_details>'
+    '<key_file_details>Default keys file</key_file_details>'
+    '<role_file_details></role_file_details>'
+    '<system_config_file_details>calibrated system file</system_config_file_details>'
+    '<cam_vector_file_details>default CAM vector file</cam_vector_file_details>'
+    '<crypto>loaded</crypto>'
+    '<modem>loaded</modem>'
+    '<headset>enabled</headset>'
+    '<usbaudio>disabled</usbaudio>'
+    '<vol>75</vol>'
+    '<alc>enabled</alc>'
+    '<mic>enabled</mic>'
+    '<sidetone>50</sidetone>'
+    '</status>'
+)
