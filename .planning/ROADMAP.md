@@ -180,12 +180,14 @@ this extends). No dependency on Phases 2-4.
   crashes or empty rows.
 - All new parsing covered by byte-exact tests against `spr_sus_capture.json` fixtures.
 
-**Plans:** 3/3 plans executed
+**Plans:** 5 plans (3 executed + 2 gap-closure from 05-VERIFICATION.md)
 
 Plans:
 - [x] 05-01-PLAN.md — Wave 1: Research & Setup — Extract extended status XML from spr_sus_capture.json, create extended_status_frame fixture with all D-03 categories (tests/conftest.py, tests/fixtures.py)
 - [x] 05-02-PLAN.md — Wave 1: Core Parser Implementation — Implement parse_extended_status() in protocol.py, extract all 30+ curated fields, handle optional fields gracefully, unit tests (tests/test_protocol.py)
 - [x] 05-03-PLAN.md — Wave 2: Driver & CLI Integration — Extend SPRRadio.read_device_info() to use new parser, add --detailed flag in cli.py, implement print_detailed_info() formatter with NO_COLOR support, integration tests (tests/test_cli.py)
+- [ ] 05-04-PLAN.md — Wave 1 (gap closure): Fix battery field extraction from nested <li_ion> wrapper in parse_extended_status() + regression tests (protocol.py, test_protocol.py)
+- [ ] 05-05-PLAN.md — Wave 1 (gap closure): Fix GPS gps_fix/horizontal_accuracy extraction from value attribute in parse_extended_status() + regression tests (protocol.py, test_protocol.py)
 
 ---
 
