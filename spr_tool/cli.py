@@ -544,8 +544,9 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
             return 3  # D-04: verify-failure exit code
 
         # Verified success path.
+        # Use ASCII-safe text for Windows cp1252 compatibility
         print(
-            f"✓ Uploaded and verified: {filename} ({total} bytes) → radio {serial}."
+            f"[OK] Uploaded and verified: {filename} ({total} bytes) -> radio {serial}."
         )
 
         # Record successful upload
