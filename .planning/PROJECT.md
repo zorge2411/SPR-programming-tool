@@ -71,10 +71,38 @@ The Harris SPR 7800S uses a USB CDC (Communications Device Class) protocol:
 - Radio behavior on repeated uploads
 
 ## Current State
-- **Phase 1 (USB Protocol)**: complete — SPRRadio driver connects, handshakes, reads serial via EP 0x04/0x84.
-- **Phase 2 (File Upload & Transfer)**: complete — hardware-verified 2026-05-30; 10-step stop-and-wait upload with rich/non-TTY progress and segment-boundary handling.
-- **Phase 3 (Status & Verification)**: complete (validated in Phase 3) — `SPRRadio.verify()` reads back status XML post-upload, confirms serial + version match; `--skip-verify` escape hatch with exit 4; 5 named failure modes (exit 3). Hardware UAT F4-r/F4-s PASS on radio 047507. 75/75 tests pass.
-- **Next**: Phase 4 (Logging & Polish) — audit trail, graceful errors, code cleanup.
+
+### ✅ v1.0 — SHIPPED (2026-06-09)
+
+**Milestone 1 Complete:** All phases 1-6 delivered and verified.
+
+**Accomplishments:**
+1. **USB Protocol Stack** (Phase 1) — CDC handshake, EP 0x04/0x84 communication, serial/version parsing
+2. **Firmware Upload** (Phase 2) — 587 KB file transfers, multi-segment support, per-chunk ACKs, stop-and-wait protocol
+3. **Post-Upload Verification** (Phase 3) — Status XML parsing, serial/version validation, 5 failure modes with named errors
+4. **Extended Radio Status** (Phase 5) — All 42 radio state fields (firmware, network, battery, GPS, RF, files, audio)
+5. **Comprehensive Documentation** (Phase 6) — README.md, USER_GUIDE.md, TROUBLESHOOTING.md (1,077 lines)
+6. **Production Testing** (All phases) — 125 tests passing, ≥90% code coverage
+
+**Real Hardware Verification:**
+- SPR 047507 (SPR_RELEASE_B_7_06_00)
+- 587 KB firmware upload successful with verification
+- Multi-request extended status working (5 request types aggregated)
+- USB port switching confirmed working
+- All CLI commands tested
+
+**Metrics:**
+- 6 Phases, 22 Plans, 112 commits
+- 62 files changed, 12,162 insertions
+- 125 tests passing (100%)
+
+**Archived:** `.planning/milestones/v1.0-ROADMAP.md`, `v1.0-REQUIREMENTS.md`
+
+---
+
+### Planned: v1.1+ (Post-MVP)
+- Phase 7: Operations & Monitoring (multiple radios, advanced logging)
+- Phase 8+: TBD based on user feedback
 
 Last updated: 2026-06-09
 
