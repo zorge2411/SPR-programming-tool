@@ -192,8 +192,9 @@ class TestRecordAttemptHandlesLogWriteFailure:
 class TestReadHistoryEmptyFile:
     """Test reading from non-existent file."""
 
-    def test_read_history_empty_file(self, audit_log_path):
+    def test_read_history_empty_file(self, audit_logger, audit_log_path):
         """Read from non-existent file, expect empty list."""
+        # audit_logger fixture patches AUDIT_LOG_PATH to use the temp file
         records = read_history()
         assert records == []
 
