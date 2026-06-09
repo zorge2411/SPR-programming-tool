@@ -254,19 +254,53 @@ class SPRRadio:
     # ------------------------------------------------------------------
 
     def _ep_write(self, frame: bytes, step: str, timeout: int) -> None:
-        """Write a frame to EP 0x04, raising RuntimeError on short write."""
-        written = self.dev.write(protocol.EP_SPR_OUT, frame, timeout=timeout)
+        """Write a frame to EP 0x04, raising RuntimeError on short write or disconnection."""
+        try:
+            written = self.dev.write(protocol.EP_SPR_OUT, frame, timeout=timeout)
+        except usb.core.USBError as e:
+            # Disconnection detection: errno 19 = LIBUSB_ERROR_NOT_FOUND (device disappeared)
+            if e.errno == 19:
+                raise RuntimeError(
+                    f"Radio disconnected during upload (errno 19). "
+                    f"Reconnect the USB cable and re-run."
+                ) from e
+            elif e.errno == 110:  # LIBUSB_ERROR_TIMEOUT
+                raise RuntimeError(
+                    f"Radio stopped responding during upload (timeout). "
+                    f"Check the connection and re-run."
+                ) from e
+            else:
+                # Other USB errors (permission, resource busy, etc.)
+                raise RuntimeError(f"{step}: USB transfer error on EP 0x04: {e}") from e
+        except usb.core.USBTimeoutError as e:
+            raise RuntimeError(
+                f"Radio stopped responding (timeout). "
+                f"Check the connection and re-run."
+            ) from e
+
         if written != len(frame):
             raise RuntimeError(f"{step}: wrote {written}/{len(frame)} bytes on EP 0x04")
 
     def _ep_read(self, step: str, timeout: int) -> bytes:
-        """Read from EP 0x84, wrapping USB exceptions as RuntimeError."""
+        """Read from EP 0x84, wrapping USB exceptions as RuntimeError with disconnection detection."""
         try:
             return bytes(self.dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout))
+        except usb.core.USBError as e:
+            # Disconnection detection: errno 19 = LIBUSB_ERROR_NOT_FOUND (device disappeared)
+            if e.errno == 19:
+                raise RuntimeError(
+                    f"Radio disconnected during upload (errno 19). "
+                    f"Reconnect the USB cable and re-run."
+                ) from e
+            elif e.errno == 110:  # LIBUSB_ERROR_TIMEOUT
+                raise RuntimeError(
+                    f"Radio stopped responding during upload (timeout). "
+                    f"Check the connection and re-run."
+                ) from e
+            else:
+                raise RuntimeError(f"{step}: USB error on EP 0x84: {e}") from e
         except usb.core.USBTimeoutError as e:
             raise RuntimeError(f"{step}: radio stopped responding (timeout) on EP 0x84") from e
-        except usb.core.USBError as e:
-            raise RuntimeError(f"{step}: USB error on EP 0x84: {e}") from e
 
     # ------------------------------------------------------------------
     # Upload: EOF response validation helper (testable independently)

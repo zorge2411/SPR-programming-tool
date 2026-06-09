@@ -905,3 +905,109 @@ def test_verify_reuses_open_device(mock_radio, monkeypatch):
     initial = {"serial_num": "046932", "control_software_version": "SPR_RELEASE_B_7_06_00"}
     radio.verify(initial)
     assert called == {"find_radio": 0, "setup_device": 0, "cdc_handshake": 0, "read_device_info": 0}
+
+
+# ---------------------------------------------------------------------------
+# USB Disconnection Detection (errno 19) — Task 1 tests
+# ---------------------------------------------------------------------------
+
+def test_send_file_disconnection_errno_19_on_write(mock_radio, tmp_path):
+    """Task 1: USB disconnection (errno 19) during write raises RuntimeError with 'disconnected'."""
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    # Make write() raise USBError with errno=19
+    def write_with_disconnection(endpoint, data, timeout=None):
+        error = usb.core.USBError("usb_ep_claim_failed")
+        error.errno = 19
+        raise error
+
+    mock_radio.write.side_effect = write_with_disconnection
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    with pytest.raises(RuntimeError) as exc:
+        radio.send_file(str(dummy_file))
+    assert "disconnected" in str(exc.value).lower()
+    assert "Reconnect" in str(exc.value)
+
+
+def test_send_file_disconnection_errno_19_on_read(mock_radio, tmp_path):
+    """Task 1: USB disconnection (errno 19) during read raises RuntimeError with 'disconnected'."""
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    # Make read() raise USBError with errno=19 after some successful writes
+    read_count = [0]
+    def read_with_disconnection(endpoint, size, timeout=None):
+        read_count[0] += 1
+        if read_count[0] >= 3:  # Fail on 3rd read (after auth and status)
+            error = usb.core.USBError("usb_ep_claim_failed")
+            error.errno = 19
+            raise error
+        return mock_radio._read_queue.pop(0) if mock_radio._read_queue else b"\x00" * 16
+
+    mock_radio.read.side_effect = read_with_disconnection
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    with pytest.raises(RuntimeError) as exc:
+        radio.send_file(str(dummy_file))
+    assert "disconnected" in str(exc.value).lower()
+
+
+def test_send_file_timeout_errno_110(mock_radio, tmp_path):
+    """Task 1: USB timeout (errno 110) during write raises RuntimeError with 'stopped responding'."""
+    dummy_file = tmp_path / "test.hcpa"
+    dummy_file.write_bytes(b"\x00" * 16)
+
+    # Make write() raise USBError with errno=110
+    def write_with_timeout(endpoint, data, timeout=None):
+        error = usb.core.USBError("timed out")
+        error.errno = 110
+        raise error
+
+    mock_radio.write.side_effect = write_with_timeout
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    with pytest.raises(RuntimeError) as exc:
+        radio.send_file(str(dummy_file))
+    assert "stopped responding" in str(exc.value).lower() or "timeout" in str(exc.value).lower()
+
+
+def test_ep_write_handles_disconnection(mock_radio):
+    """Task 1: _ep_write() detects errno 19 and maps to 'disconnected' message."""
+    def write_with_disconnect(endpoint, data, timeout=None):
+        error = usb.core.USBError("disconnected")
+        error.errno = 19
+        raise error
+
+    mock_radio.write.side_effect = write_with_disconnect
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    with pytest.raises(RuntimeError) as exc:
+        radio._ep_write(b"test", "TEST", 1000)
+    assert "disconnected" in str(exc.value).lower()
+
+
+def test_ep_read_handles_disconnection(mock_radio):
+    """Task 1: _ep_read() detects errno 19 and maps to 'disconnected' message."""
+    def read_with_disconnect(endpoint, size, timeout=None):
+        error = usb.core.USBError("disconnected")
+        error.errno = 19
+        raise error
+
+    mock_radio.read.side_effect = read_with_disconnect
+
+    radio = SPRRadio()
+    radio.dev = mock_radio
+
+    with pytest.raises(RuntimeError) as exc:
+        radio._ep_read("TEST", 1000)
+    assert "disconnected" in str(exc.value).lower()
