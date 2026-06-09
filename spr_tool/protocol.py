@@ -287,14 +287,19 @@ def parse_extended_status(xml_text: str) -> dict:
     result["echelon_id"] = _safe_text(root.find("echelon_id"))
 
     # --- Battery (8) ---
-    result["battery_id"] = _safe_text(root.find("battery_id"))
-    result["voltage"] = _safe_text(root.find("voltage"))
-    result["temperature"] = _safe_text(root.find("temperature"))
-    result["design_capacity"] = _safe_text(root.find("design_capacity"))
-    result["nominal_available_capacity"] = _safe_text(root.find("nominal_available_capacity"))
-    result["last_measured_discharge"] = _safe_text(root.find("last_measured_discharge"))
-    result["compensated_available_capacity"] = _safe_text(root.find("compensated_available_capacity"))
-    result["li_ion"] = _safe_text(root.find("li_ion"))
+    # Battery fields are nested under <li_ion> in real radio XML (Gap 1 / Decision 25).
+    # root.find("voltage") would return None because <voltage> is a child of <li_ion>,
+    # not a direct child of <status>. Guard for missing <li_ion> (D-02 graceful handling).
+    li_ion_elem = root.find("li_ion")
+    result["battery_id"] = _safe_text(li_ion_elem.find("battery_id")) if li_ion_elem is not None else None
+    result["voltage"] = _safe_text(li_ion_elem.find("voltage")) if li_ion_elem is not None else None
+    result["temperature"] = _safe_text(li_ion_elem.find("temperature")) if li_ion_elem is not None else None
+    result["design_capacity"] = _safe_text(li_ion_elem.find("design_capacity")) if li_ion_elem is not None else None
+    result["nominal_available_capacity"] = _safe_text(li_ion_elem.find("nominal_available_capacity")) if li_ion_elem is not None else None
+    result["last_measured_discharge"] = _safe_text(li_ion_elem.find("last_measured_discharge")) if li_ion_elem is not None else None
+    result["compensated_available_capacity"] = _safe_text(li_ion_elem.find("compensated_available_capacity")) if li_ion_elem is not None else None
+    # li_ion key carries the nested <status> text (e.g. "ok") rather than None (container has no direct text)
+    result["li_ion"] = _safe_text(li_ion_elem.find("status")) if li_ion_elem is not None else None
 
     # --- GPS (3) ---
     result["gps_fix"] = _safe_text(root.find("gps_fix"))
