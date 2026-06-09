@@ -7,7 +7,7 @@ name = "spr_tool"
 version = "0.1.0"
 description = "Harris SPR 7800S radio USB programming tool"
 requires-python = ">=3.10"
-dependencies = ["pyusb>=1.3", "libusb>=1.0.26", "questionary>=2.1", "rich>=14.0"]
+dependencies = ["pyusb>=1.3", "libusb>=1.0.26", "questionary>=2.1", "rich>=14.0", "python-json-logger>=2.0"]
 
 [project.scripts]
 spr-tool = "spr_tool.cli:main"

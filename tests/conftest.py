@@ -8,6 +8,9 @@ as inbound framing differs from the 8-byte OUT header.
 import unittest.mock
 import pytest
 import usb.core
+import logging
+from pathlib import Path
+from spr_tool.logging_config import get_audit_logger, AUDIT_LOG_PATH
 
 @pytest.fixture
 def frame_599_response():
@@ -93,5 +96,53 @@ def mock_radio(frame_599_response, frame_605_status):
 
     device.read.side_effect = mock_read
     device._read_queue = read_queue  # Expose to individual tests to let them override/seed
-    
+
     return device
+
+
+@pytest.fixture
+def audit_log_path(tmp_path):
+    """
+    Provide a temporary path for audit trail logging.
+
+    Tests use this fixture to redirect the audit log to a temporary file,
+    avoiding pollution of the user's ~/.config directory.
+
+    Args:
+        tmp_path: pytest temporary directory
+
+    Returns:
+        Path: A path to a temporary JSONL file
+    """
+    return tmp_path / "upload_history.jsonl"
+
+
+@pytest.fixture
+def audit_logger(audit_log_path, monkeypatch):
+    """
+    Provide a configured audit logger using a temporary file.
+
+    This fixture:
+    1. Redirects AUDIT_LOG_PATH to the temporary file
+    2. Clears any existing handlers on the audit logger
+    3. Returns a fresh audit logger ready for testing
+
+    Args:
+        audit_log_path: Temporary path from audit_log_path fixture
+        monkeypatch: pytest monkeypatch fixture
+
+    Returns:
+        logging.Logger: The configured audit logger
+    """
+    # Monkeypatch AUDIT_LOG_PATH to use the temporary file
+    monkeypatch.setattr(
+        "spr_tool.logging_config.AUDIT_LOG_PATH",
+        audit_log_path
+    )
+
+    # Get the logger and clear any existing handlers
+    logger = logging.getLogger("spr_tool.audit")
+    logger.handlers.clear()
+
+    # Return a fresh logger via get_audit_logger()
+    return get_audit_logger()
