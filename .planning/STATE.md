@@ -2,7 +2,7 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: Phase 5 All Plans Complete - Verification Pending
+status: Phase 5 Gap-Closure Complete - Re-Verification Pending
 last_updated: "2026-06-09T10:09:34.171Z"
 progress:
   total_phases: 7
@@ -58,6 +58,7 @@ progress:
 25. **Battery fields nested under li_ion XML wrapper (05-01)**: parse_extended_status must use `root.find('li_ion').find('voltage')` not `root.find('voltage')`. All 8 battery fields are children of the `<li_ion>` container element in the real radio status XML.
 26. **gps_fix and horizontal_accuracy use XML value attribute not text (05-01)**: `<gps_fix value="0"/>` — parser must use `.get("value")` not `.text`. This is the real capture format from spr_sus_capture.json frame 164.
 27. **Extended status fixture synthesized from real+representative values (05-01)**: Radio sends separate typed status responses (radio/net_change/battery/gps/mission). Fixture combines real values from frames 154/174/178/164/116+132 with synthesized Audio fields (not in capture).
+28. **_safe_attr() helper for XML value-attribute fields (05-05)**: GPS fields gps_fix and horizontal_accuracy use self-closing attribute-only XML elements; added _safe_attr() alongside _safe_text() to read .get("value"). Gap 2 from 05-VERIFICATION.md closed.
 
 ## Critical Path
 
@@ -112,12 +113,14 @@ progress:
 | 05 | 01 | 528 | 1/1 | 2 |
 | 05 | 02 | 301 | 2/2 | 2 |
 | 05 | 03 | 344 | 4/4 | 3 |
-| 05 | 04 | 420 | 2/2 | 2 |
+| 05 | 04 (gap) | 420 | 2/2 | 2 |
+| 05 | 05 (gap) | 420 | 2/2 | 2 |
 
 ## Session Info
 
-- **Stopped at**: Completed 05-04-PLAN.md — battery li_ion nesting fix in parse_extended_status(), 122 tests pass
-- **Last session**: 2026-06-09T10:08:48Z
+- **Completed**: Gap-closure plans 05-04 (battery nesting) and 05-05 (GPS attributes) in parallel
+- **Test status**: 123 tests passing (up from 120 after gap fixes)
+- **Last session**: 2026-06-09T10:09:34Z
 
 ## Next Steps
 

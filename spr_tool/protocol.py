@@ -208,6 +208,35 @@ def _safe_text(elem) -> str | None:
     return str(text)
 
 
+def _safe_attr(elem, attr: str = "value") -> str | None:
+    """
+    Extract an XML attribute from an element, returning None if absent or empty.
+
+    Used for self-closing attribute-only elements such as:
+        <gps_fix value="0"/>
+        <horizontal_accuracy value="0"/>
+    where .text is None but the data is stored in the `value` attribute.
+
+    Takes an optional element (result of ET.find() which returns None when
+    the element is absent). Returns elem.get(attr) as a string if present and
+    non-empty, else None. Never raises an exception.
+
+    See 05-VERIFICATION.md Gap 2 / Decision 26: gps_fix and horizontal_accuracy
+    carry their value in the `value` attribute, not element text.
+
+    Examples:
+        _safe_attr(root.find("gps_fix")) -> "0" or None
+        _safe_attr(None) -> None
+        _safe_attr(elem, "value") -> "5" when elem has attribute value="5"
+    """
+    if elem is None:
+        return None
+    val = elem.get(attr)
+    if val is None or val.strip() == "":
+        return None
+    return str(val)
+
+
 def parse_extended_status(xml_text: str) -> dict:
     """
     Extract all curated fields from EP 0x84 status XML (Phase 5 D-03).
@@ -302,8 +331,11 @@ def parse_extended_status(xml_text: str) -> dict:
     result["li_ion"] = _safe_text(li_ion_elem.find("status")) if li_ion_elem is not None else None
 
     # --- GPS (3) ---
-    result["gps_fix"] = _safe_text(root.find("gps_fix"))
-    result["horizontal_accuracy"] = _safe_text(root.find("horizontal_accuracy"))
+    # gps_fix and horizontal_accuracy store their value in the XML `value`
+    # attribute (<gps_fix value="0"/>), not as element text — Decision 26 /
+    # 05-VERIFICATION.md Gap 2. Use _safe_attr() not _safe_text() here.
+    result["gps_fix"] = _safe_attr(root.find("gps_fix"))
+    result["horizontal_accuracy"] = _safe_attr(root.find("horizontal_accuracy"))
     # space_vehicle_info may contain child elements (GPS satellite list)
     # Strategy: if element has children, return count as string;
     #           if element has text, return text; if absent, return None.
