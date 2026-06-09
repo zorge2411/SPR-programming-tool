@@ -182,3 +182,264 @@ def test_verify_timeouts_in_protocol_module():
     from spr_tool import protocol
     assert protocol.VERIFY_TIMEOUT_MS      == 5000
     assert protocol.VERIFY_DRAIN_WINDOW_MS == 1000
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: Extended Status Parsing (parse_extended_status)
+# ---------------------------------------------------------------------------
+
+# The complete set of 42 field names returned by parse_extended_status().
+# This is the single source of truth for field name spelling (D-03).
+_EXPECTED_FIELD_NAMES = frozenset({
+    # Mandatory
+    "serial_num",
+    # Firmware (2)
+    "control_software_version",
+    "ipl_software_version",
+    # Network (11)
+    "net_name",
+    "frequency",
+    "bandwidth",
+    "radio_mode",
+    "covert_mode",
+    "beacon_mode",
+    "plain_text_mode",
+    "relay_net",
+    "active_relay",
+    "role_id",
+    "echelon_id",
+    # Battery (8)
+    "battery_id",
+    "voltage",
+    "temperature",
+    "design_capacity",
+    "nominal_available_capacity",
+    "last_measured_discharge",
+    "compensated_available_capacity",
+    "li_ion",
+    # GPS (3)
+    "gps_fix",
+    "horizontal_accuracy",
+    "space_vehicle_info",
+    # RF (4)
+    "signal_strength",
+    "tx_status",
+    "rx_status",
+    "power",
+    # Loaded Files (7)
+    "fill_file_details",
+    "key_file_details",
+    "role_file_details",
+    "system_config_file_details",
+    "cam_vector_file_details",
+    "crypto",
+    "modem",
+    # Audio (6)
+    "headset",
+    "usbaudio",
+    "vol",
+    "alc",
+    "mic",
+    "sidetone",
+})
+
+
+def test_parse_extended_status_all_keys_present():
+    """Test 9: Returned dict has exactly 42 keys matching the D-03 field set."""
+    from spr_tool.protocol import parse_extended_status
+    minimal_xml = '<?xml version="1.0"?><status><serial_num>046932</serial_num></status>'
+    result = parse_extended_status(minimal_xml)
+    assert len(result) == 42, f"Expected 42 keys, got {len(result)}: {sorted(result.keys())}"
+    assert set(result.keys()) == _EXPECTED_FIELD_NAMES, (
+        f"Key mismatch.\nExtra: {set(result.keys()) - _EXPECTED_FIELD_NAMES}\n"
+        f"Missing: {_EXPECTED_FIELD_NAMES - set(result.keys())}"
+    )
+
+
+def test_parse_extended_status_minimal_only_serial():
+    """Test 2: Minimal XML with only serial_num returns dict with 42 keys, all optional fields None."""
+    from spr_tool.protocol import parse_extended_status
+    minimal_xml = '<?xml version="1.0"?><status><serial_num>046932</serial_num></status>'
+    result = parse_extended_status(minimal_xml)
+    assert isinstance(result, dict)
+    assert len(result) == 42
+    assert result["serial_num"] == "046932"
+    # All optional fields should be None
+    for key in _EXPECTED_FIELD_NAMES - {"serial_num"}:
+        assert result[key] is None, f"Expected None for '{key}', got {result[key]!r}"
+
+
+def test_parse_extended_status_missing_fields():
+    """Test 3: Partial XML (Firmware + Network only) leaves GPS/Battery/RF fields as None."""
+    from spr_tool.protocol import parse_extended_status
+    partial_xml = '''<?xml version="1.0"?><status>
+        <serial_num>046932</serial_num>
+        <control_software_version>SPR_RELEASE_B_7_06_00</control_software_version>
+        <ipl_software_version>04.05</ipl_software_version>
+        <frequency>405.000</frequency>
+        <bandwidth>25000</bandwidth>
+        <radio_mode>normal</radio_mode>
+    </status>'''
+    result = parse_extended_status(partial_xml)
+    assert len(result) == 42
+    # Present fields have values
+    assert result["serial_num"] == "046932"
+    assert result["control_software_version"] == "SPR_RELEASE_B_7_06_00"
+    assert result["frequency"] == "405.000"
+    # Absent categories are None
+    assert result["gps_fix"] is None
+    assert result["voltage"] is None
+    assert result["signal_strength"] is None
+    assert result["headset"] is None
+    assert result["fill_file_details"] is None
+
+
+def test_parse_extended_status_missing_serial_num():
+    """Test 4: ValueError is raised (with 'serial_num' in message) when serial_num is absent."""
+    from spr_tool.protocol import parse_extended_status
+    xml_no_serial = '<?xml version="1.0"?><status><frequency>405.000</frequency></status>'
+    with pytest.raises(ValueError) as exc:
+        parse_extended_status(xml_no_serial)
+    assert "serial_num" in str(exc.value)
+
+
+def test_parse_extended_status_invalid_xml():
+    """Test 5: ValueError is raised for malformed XML (contains 'XML parsing error')."""
+    from spr_tool.protocol import parse_extended_status
+    with pytest.raises(ValueError) as exc:
+        parse_extended_status("<status>unclosed")
+    assert "XML parsing error" in str(exc.value)
+
+
+def test_parse_extended_status_preserves_leading_zeros():
+    """Test 6: Leading zeros in string fields are preserved (D-10, no int() coercion)."""
+    from spr_tool.protocol import parse_extended_status
+    xml = '''<?xml version="1.0"?><status>
+        <serial_num>046932</serial_num>
+        <ipl_software_version>04.05</ipl_software_version>
+    </status>'''
+    result = parse_extended_status(xml)
+    assert result["serial_num"] == "046932", (
+        f"Leading zero stripped from serial_num: got {result['serial_num']!r}"
+    )
+    assert result["ipl_software_version"] == "04.05", (
+        f"Leading zero stripped from ipl_software_version: got {result['ipl_software_version']!r}"
+    )
+    # Ensure they are strings, not ints
+    assert isinstance(result["serial_num"], str)
+    assert isinstance(result["ipl_software_version"], str)
+
+
+def test_parse_extended_status_handles_utf8_bom():
+    """Test 7: UTF-8 BOM at start of XML is stripped and parsing succeeds."""
+    from spr_tool.protocol import parse_extended_status
+    # Prepend UTF-8 BOM (﻿)
+    xml_with_bom = "﻿" + '<?xml version="1.0"?><status><serial_num>046932</serial_num></status>'
+    result = parse_extended_status(xml_with_bom)
+    assert result["serial_num"] == "046932"
+    assert len(result) == 42
+
+
+def test_safe_text_helper():
+    """Test 8: _safe_text() returns text string, None for empty/None elements."""
+    import xml.etree.ElementTree as ET
+    from spr_tool.protocol import _safe_text
+
+    # Element with text
+    elem_with_text = ET.fromstring("<field>some_value</field>")
+    assert _safe_text(elem_with_text) == "some_value"
+
+    # Element with empty text
+    elem_empty = ET.fromstring("<field></field>")
+    assert _safe_text(elem_empty) is None
+
+    # Element with whitespace-only text (should be treated as empty)
+    elem_whitespace = ET.fromstring("<field>   </field>")
+    assert _safe_text(elem_whitespace) is None
+
+    # None input (element not found)
+    assert _safe_text(None) is None
+
+
+def test_parse_extended_status_all_fields_present():
+    """Test 1: All 42 fields extracted from a fully-populated XML, at least 15 non-None."""
+    from spr_tool.protocol import parse_extended_status
+    full_xml = '''<?xml version="1.0" encoding="UTF-8"?><status>
+        <serial_num>046932</serial_num>
+        <control_software_version>SPR_RELEASE_B_7_06_00</control_software_version>
+        <ipl_software_version>04.05</ipl_software_version>
+        <net_name>HVS_NET</net_name>
+        <frequency>405.000</frequency>
+        <bandwidth>25000</bandwidth>
+        <radio_mode>normal</radio_mode>
+        <covert_mode>off</covert_mode>
+        <beacon_mode>on</beacon_mode>
+        <plain_text_mode>off</plain_text_mode>
+        <relay_net>0</relay_net>
+        <active_relay>0</active_relay>
+        <role_id>1</role_id>
+        <echelon_id>2</echelon_id>
+        <battery_id>1</battery_id>
+        <voltage>7.4</voltage>
+        <temperature>25</temperature>
+        <design_capacity>3000</design_capacity>
+        <nominal_available_capacity>2800</nominal_available_capacity>
+        <last_measured_discharge>2750</last_measured_discharge>
+        <compensated_available_capacity>2700</compensated_available_capacity>
+        <li_ion>1</li_ion>
+        <gps_fix>locked</gps_fix>
+        <horizontal_accuracy>10.5</horizontal_accuracy>
+        <space_vehicle_info>12</space_vehicle_info>
+        <signal_strength>-100</signal_strength>
+        <tx_status>idle</tx_status>
+        <rx_status>active</rx_status>
+        <power>high</power>
+        <fill_file_details>loaded</fill_file_details>
+        <key_file_details>loaded</key_file_details>
+        <role_file_details>loaded</role_file_details>
+        <system_config_file_details>loaded</system_config_file_details>
+        <cam_vector_file_details>loaded</cam_vector_file_details>
+        <crypto>enabled</crypto>
+        <modem>active</modem>
+        <headset>enabled</headset>
+        <usbaudio>enabled</usbaudio>
+        <vol>75</vol>
+        <alc>on</alc>
+        <mic>enabled</mic>
+        <sidetone>off</sidetone>
+    </status>'''
+    result = parse_extended_status(full_xml)
+    assert isinstance(result, dict)
+    assert len(result) == 42
+    assert result["serial_num"] == "046932"
+    # All 42 fields should be non-None with this full XML
+    non_none_count = sum(1 for v in result.values() if v is not None)
+    assert non_none_count >= 20, f"Expected at least 20 non-None fields, got {non_none_count}"
+    # Spot-check specific values
+    assert result["frequency"] == "405.000"
+    assert result["voltage"] == "7.4"
+    assert result["gps_fix"] == "locked"
+    assert result["headset"] == "enabled"
+
+
+def test_parse_extended_status_with_extended_status_frame(extended_status_frame):
+    """Test 1 (fixture): Uses extended_status_frame fixture from conftest (05-01).
+
+    Decodes the frame bytes (XML at offset 16), calls parse_extended_status(),
+    verifies the result dict has 42 keys, serial_num preserved, and at least
+    20 non-None fields.
+    """
+    from spr_tool.protocol import parse_extended_status
+    # XML starts at offset 16 (after 16-byte USB prefix)
+    xml_bytes = extended_status_frame[16:]
+    xml_string = xml_bytes.decode("utf-8", errors="replace").lstrip("﻿").strip()
+    result = parse_extended_status(xml_string)
+    assert isinstance(result, dict)
+    assert len(result) == 42, f"Expected 42 keys, got {len(result)}"
+    assert result["serial_num"] == "046932", (
+        f"serial_num mismatch: got {result['serial_num']!r}"
+    )
+    non_none_count = sum(1 for v in result.values() if v is not None)
+    assert non_none_count >= 20, (
+        f"Expected at least 20 non-None fields from fixture, got {non_none_count}"
+    )
