@@ -26,10 +26,10 @@
 
 **Plans:** 4 plans
 Plans:
-- [ ] 01-01-PLAN.md — Project scaffold, deps (pyusb/libusb-package/pytest), pytest config, PCAP-derived test fixtures (Wave 0)
-- [ ] 01-02-PLAN.md — Pure protocol layer: constants, frame packing, inbound XML extraction, serial/version parse (Wave 1, TDD)
-- [ ] 01-03-PLAN.md — SPRRadio driver: find/detach+claim ifaces 2/3/CDC handshake/auth+status/read serial (Wave 2)
-- [ ] 01-04-PLAN.md — Thin CLI harness (--info) + hardware-gated manual smoke test (Wave 3)
+- [x] 01-01-PLAN.md — Project scaffold, deps (pyusb/libusb-package/pytest), pytest config, PCAP-derived test fixtures (Wave 0)
+- [x] 01-02-PLAN.md — Pure protocol layer: constants, frame packing, inbound XML extraction, serial/version parse (Wave 1, TDD)
+- [x] 01-03-PLAN.md — SPRRadio driver: find/detach+claim ifaces 2/3/CDC handshake/auth+status/read serial (Wave 2)
+- [x] 01-04-PLAN.md — Thin CLI harness (--info) + hardware-gated manual smoke test (Wave 3)
 
 ---
 
@@ -180,10 +180,12 @@ this extends). No dependency on Phases 2-4.
   crashes or empty rows.
 - All new parsing covered by byte-exact tests against `spr_sus_capture.json` fixtures.
 
-**Plans:** 0 plans
+**Plans:** 3 plans
 
 Plans:
-- [ ] TBD (run /gsd:plan-phase 5 to break down)
+- [ ] 05-01-PLAN.md — Wave 1: Research & Setup — Extract extended status XML from spr_sus_capture.json, create extended_status_frame fixture with all D-03 categories (tests/conftest.py, tests/fixtures.py)
+- [ ] 05-02-PLAN.md — Wave 1: Core Parser Implementation — Implement parse_extended_status() in protocol.py, extract all 30+ curated fields, handle optional fields gracefully, unit tests (tests/test_protocol.py)
+- [ ] 05-03-PLAN.md — Wave 2: Driver & CLI Integration — Extend SPRRadio.read_device_info() to use new parser, add --detailed flag in cli.py, implement print_detailed_info() formatter with NO_COLOR support, integration tests (tests/test_cli.py)
 
 ---
 
