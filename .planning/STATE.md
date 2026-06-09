@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: Phase 5 All Plans Complete - Verification Pending
-last_updated: "2026-06-09T08:53:00.000Z"
+last_updated: "2026-06-09T10:09:14.933Z"
 progress:
   total_phases: 7
   completed_phases: 4
-  total_plans: 18
-  completed_plans: 16
+  total_plans: 20
+  completed_plans: 19
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -58,6 +58,7 @@ progress:
 25. **Battery fields nested under li_ion XML wrapper (05-01)**: parse_extended_status must use `root.find('li_ion').find('voltage')` not `root.find('voltage')`. All 8 battery fields are children of the `<li_ion>` container element in the real radio status XML.
 26. **gps_fix and horizontal_accuracy use XML value attribute not text (05-01)**: `<gps_fix value="0"/>` — parser must use `.get("value")` not `.text`. This is the real capture format from spr_sus_capture.json frame 164.
 27. **Extended status fixture synthesized from real+representative values (05-01)**: Radio sends separate typed status responses (radio/net_change/battery/gps/mission). Fixture combines real values from frames 154/174/178/164/116+132 with synthesized Audio fields (not in capture).
+28. **_safe_attr() helper for XML value-attribute fields (05-05)**: GPS fields gps_fix and horizontal_accuracy use self-closing attribute-only XML elements; added _safe_attr() alongside _safe_text() to read .get("value"). Gap 2 from 05-VERIFICATION.md closed.
 
 ## Critical Path
 
@@ -112,11 +113,12 @@ progress:
 | 05 | 01 | 528 | 1/1 | 2 |
 | 05 | 02 | 301 | 2/2 | 2 |
 | 05 | 03 | 344 | 4/4 | 3 |
+| 05 | 05 | 420 | 2/2 | 2 |
 
 ## Session Info
 
-- **Stopped at**: Completed 05-01-PLAN.md — extended_status_frame fixture added to tests/conftest.py and tests/fixtures.py
-- **Last session**: 2026-06-09T00:00:00Z
+- **Stopped at**: Completed 05-05-PLAN.md — GPS attribute extraction fix and regression tests
+- **Last session**: 2026-06-09T10:08:42Z
 
 ## Next Steps
 
