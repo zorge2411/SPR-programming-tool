@@ -87,6 +87,21 @@ def confirm_upload(serial: str) -> bool:
     return result is True
 
 
+def confirm_reconnect() -> bool:
+    """Prompt user to reconnect radio and retry after disconnection.
+
+    UI-SPEC: "Radio disconnected. Reconnect the USB cable and re-run the upload?"
+    Default is No; requires explicit y/Y to proceed.
+    Returns True if the user confirmed, False otherwise.
+    """
+    result = questionary.confirm(
+        "Radio disconnected. Reconnect the USB cable and re-run the upload?",
+        default=False,
+        auto_enter=False  # Require explicit key press
+    ).ask()
+    return result is True
+
+
 # ---------------------------------------------------------------------------
 # Progress runner — TTY rich bar vs non-TTY incremental lines
 # ---------------------------------------------------------------------------
