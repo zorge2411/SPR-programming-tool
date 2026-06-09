@@ -387,8 +387,8 @@ def test_parse_extended_status_all_fields_present():
         <last_measured_discharge>2750</last_measured_discharge>
         <compensated_available_capacity>2700</compensated_available_capacity>
         <li_ion>1</li_ion>
-        <gps_fix>locked</gps_fix>
-        <horizontal_accuracy>10.5</horizontal_accuracy>
+        <gps_fix value="locked"/>
+        <horizontal_accuracy value="10.5"/>
         <space_vehicle_info>12</space_vehicle_info>
         <signal_strength>-100</signal_strength>
         <tx_status>idle</tx_status>
@@ -442,4 +442,72 @@ def test_parse_extended_status_with_extended_status_frame(extended_status_frame)
     non_none_count = sum(1 for v in result.values() if v is not None)
     assert non_none_count >= 20, (
         f"Expected at least 20 non-None fields from fixture, got {non_none_count}"
+    )
+
+
+def test_parse_extended_status_gps_from_value_attribute(extended_status_frame):
+    """Test (05-05): GPS fields from real-radio attribute format via fixture.
+
+    Decodes the extended_status_frame fixture (XML at offset 16) and verifies
+    that gps_fix and horizontal_accuracy are populated from the XML value
+    attribute (<gps_fix value="0"/>), not from element text.  Also confirms
+    space_vehicle_info still returns the child-element count ("2").
+
+    This test would have caught Gap 2 — it fails if _safe_text() is used
+    because .text is None for self-closing attribute-only elements.
+    """
+    from spr_tool.protocol import parse_extended_status
+    xml_bytes = extended_status_frame[16:]
+    xml_string = xml_bytes.decode("utf-8", errors="replace").lstrip("﻿").strip()
+    result = parse_extended_status(xml_string)
+    assert result["gps_fix"] == "0", (
+        f"gps_fix must be '0' from value attribute, got {result['gps_fix']!r}"
+    )
+    assert result["horizontal_accuracy"] == "0", (
+        f"horizontal_accuracy must be '0' from value attribute, got {result['horizontal_accuracy']!r}"
+    )
+    assert result["space_vehicle_info"] == "2", (
+        f"space_vehicle_info must be '2' (child count), got {result['space_vehicle_info']!r}"
+    )
+
+
+def test_parse_extended_status_gps_absent_returns_none():
+    """Test (05-05): GPS fields absent from XML return None without exception (D-02).
+
+    Parses a minimal XML that contains serial_num but no GPS elements.
+    Both gps_fix and horizontal_accuracy must be None — no KeyError or
+    AttributeError raised.
+    """
+    from spr_tool.protocol import parse_extended_status
+    xml = "<status><serial_num>000001</serial_num></status>"
+    result = parse_extended_status(xml)
+    assert result["gps_fix"] is None, (
+        f"gps_fix must be None when element absent, got {result['gps_fix']!r}"
+    )
+    assert result["horizontal_accuracy"] is None, (
+        f"horizontal_accuracy must be None when element absent, got {result['horizontal_accuracy']!r}"
+    )
+
+
+def test_parse_extended_status_gps_value_attribute_inline():
+    """Test (05-05): GPS attribute extraction independent of the fixture.
+
+    Parses a small inline XML with non-zero values to prove _safe_attr()
+    reads the value attribute correctly and is not tied to the "0" fixture
+    values.
+    """
+    from spr_tool.protocol import parse_extended_status
+    xml = (
+        "<status>"
+        "<serial_num>099999</serial_num>"
+        '<gps_fix value="3"/>'
+        '<horizontal_accuracy value="12"/>'
+        "</status>"
+    )
+    result = parse_extended_status(xml)
+    assert result["gps_fix"] == "3", (
+        f"gps_fix must be '3' from value attribute, got {result['gps_fix']!r}"
+    )
+    assert result["horizontal_accuracy"] == "12", (
+        f"horizontal_accuracy must be '12' from value attribute, got {result['horizontal_accuracy']!r}"
     )
