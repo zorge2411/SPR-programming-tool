@@ -379,6 +379,8 @@ def test_parse_extended_status_all_fields_present():
         <active_relay>0</active_relay>
         <role_id>1</role_id>
         <echelon_id>2</echelon_id>
+        <li_ion>
+        <status>ok</status>
         <battery_id>1</battery_id>
         <voltage>7.4</voltage>
         <temperature>25</temperature>
@@ -386,7 +388,7 @@ def test_parse_extended_status_all_fields_present():
         <nominal_available_capacity>2800</nominal_available_capacity>
         <last_measured_discharge>2750</last_measured_discharge>
         <compensated_available_capacity>2700</compensated_available_capacity>
-        <li_ion>1</li_ion>
+        </li_ion>
         <gps_fix>locked</gps_fix>
         <horizontal_accuracy>10.5</horizontal_accuracy>
         <space_vehicle_info>12</space_vehicle_info>
@@ -426,8 +428,8 @@ def test_parse_extended_status_with_extended_status_frame(extended_status_frame)
     """Test 1 (fixture): Uses extended_status_frame fixture from conftest (05-01).
 
     Decodes the frame bytes (XML at offset 16), calls parse_extended_status(),
-    verifies the result dict has 42 keys, serial_num preserved, and at least
-    20 non-None fields.
+    verifies the result dict has 42 keys, serial_num preserved, and battery fields
+    are all non-None (tightened from >= 20 after Gap 1 / Decision 25 fix in 05-04).
     """
     from spr_tool.protocol import parse_extended_status
     # XML starts at offset 16 (after 16-byte USB prefix)
@@ -439,7 +441,71 @@ def test_parse_extended_status_with_extended_status_frame(extended_status_frame)
     assert result["serial_num"] == "046932", (
         f"serial_num mismatch: got {result['serial_num']!r}"
     )
+    # Battery fields must be non-None (Gap 1 fix: nested under <li_ion> not root)
+    battery_fields = [
+        "voltage", "temperature", "battery_id", "design_capacity",
+        "nominal_available_capacity", "last_measured_discharge",
+        "compensated_available_capacity", "li_ion",
+    ]
+    for field in battery_fields:
+        assert result[field] is not None, (
+            f"Battery field '{field}' is None — li_ion nesting fix may be broken"
+        )
     non_none_count = sum(1 for v in result.values() if v is not None)
-    assert non_none_count >= 20, (
-        f"Expected at least 20 non-None fields from fixture, got {non_none_count}"
+    assert non_none_count >= 35, (
+        f"Expected at least 35 non-None fields from fixture, got {non_none_count}"
     )
+
+
+def test_parse_extended_status_battery_fields_from_li_ion(extended_status_frame):
+    """Regression test (05-04): Battery fields extracted from nested <li_ion> element.
+
+    Asserts exact fixture values for all 8 battery-related keys.
+    Would fail if extraction regressed to root.find() (which returns None for nested fields).
+    """
+    from spr_tool.protocol import parse_extended_status
+    # XML starts at offset 16 (after 16-byte USB prefix)
+    xml_bytes = extended_status_frame[16:]
+    xml_string = xml_bytes.decode("utf-8", errors="replace").lstrip("﻿").strip()
+    result = parse_extended_status(xml_string)
+
+    # Exact values from EXTENDED_STATUS_XML_DECODED in tests/fixtures.py
+    assert result["voltage"] == "3720", f"voltage: {result['voltage']!r}"
+    assert result["temperature"] == "2994", f"temperature: {result['temperature']!r}"
+    assert result["battery_id"] == "5802FF4CFFFFFFFF", f"battery_id: {result['battery_id']!r}"
+    assert result["design_capacity"] == "7750", f"design_capacity: {result['design_capacity']!r}"
+    assert result["nominal_available_capacity"] == "62", (
+        f"nominal_available_capacity: {result['nominal_available_capacity']!r}"
+    )
+    assert result["last_measured_discharge"] == "7325", (
+        f"last_measured_discharge: {result['last_measured_discharge']!r}"
+    )
+    assert result["compensated_available_capacity"] == "4549", (
+        f"compensated_available_capacity: {result['compensated_available_capacity']!r}"
+    )
+    assert result["li_ion"] == "ok", f"li_ion (nested status): {result['li_ion']!r}"
+
+
+def test_parse_extended_status_battery_absent_returns_none():
+    """D-02 graceful handling: absent <li_ion> yields None for all 8 battery keys."""
+    from spr_tool.protocol import parse_extended_status
+    # Minimal XML with serial_num but no <li_ion> element
+    minimal_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<status>'
+        '<request type="radio"/>'
+        '<serial_num>012345</serial_num>'
+        '</status>'
+    )
+    result = parse_extended_status(minimal_xml)
+    battery_fields = [
+        "battery_id", "voltage", "temperature", "design_capacity",
+        "nominal_available_capacity", "last_measured_discharge",
+        "compensated_available_capacity", "li_ion",
+    ]
+    for field in battery_fields:
+        assert result[field] is None, (
+            f"Expected None for '{field}' when <li_ion> absent, got {result[field]!r}"
+        )
+    # Dict must still have exactly 42 keys even with minimal XML
+    assert len(result) == 42, f"Expected 42 keys, got {len(result)}"
