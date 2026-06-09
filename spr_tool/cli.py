@@ -33,6 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Connect to the radio, read its serial number and software version, and print them (default)."
     )
     parser.add_argument(
+        "--detailed",
+        action="store_true",
+        help="Show detailed extended radio information (requires --info or default mode). Displays all 42 curated fields grouped by 7 categories."
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=3000,
@@ -115,13 +120,150 @@ def _handle_usb_error(e: Exception, debug: bool) -> int:
     return 1
 
 
+# =========================================================================
+# Phase 5: Extended --info details
+# =========================================================================
+
+_FIELD_LABEL_MAP = {
+    "ipl_software_version": "IPL Software Version",
+    "net_name": "Net Name",
+    "radio_mode": "Radio Mode",
+    "covert_mode": "Covert Mode",
+    "beacon_mode": "Beacon Mode",
+    "plain_text_mode": "Plain Text Mode",
+    "relay_net": "Relay Net",
+    "active_relay": "Active Relay",
+    "role_id": "Role ID",
+    "echelon_id": "Echelon ID",
+    "battery_id": "Battery ID",
+    "li_ion": "Li-Ion",
+    "gps_fix": "GPS Fix",
+    "horizontal_accuracy": "Horizontal Accuracy",
+    "space_vehicle_info": "Space Vehicle Info",
+    "signal_strength": "Signal Strength",
+    "tx_status": "TX Status",
+    "rx_status": "RX Status",
+    "fill_file_details": "Fill File",
+    "key_file_details": "Key File",
+    "role_file_details": "Role File",
+    "system_config_file_details": "System Config File",
+    "cam_vector_file_details": "CAM Vector File",
+    "usbaudio": "USB Audio",
+    "vol": "Volume",
+    "alc": "ALC",
+    "mic": "Microphone",
+    "sidetone": "Sidetone",
+}
+
+_DETAIL_CATEGORIES = {
+    "Firmware": [
+        "control_software_version",
+        "ipl_software_version",
+    ],
+    "Network": [
+        "net_name",
+        "frequency",
+        "bandwidth",
+        "radio_mode",
+        "covert_mode",
+        "beacon_mode",
+        "plain_text_mode",
+        "relay_net",
+        "active_relay",
+        "role_id",
+        "echelon_id",
+    ],
+    "Battery": [
+        "battery_id",
+        "voltage",
+        "temperature",
+        "design_capacity",
+        "nominal_available_capacity",
+        "last_measured_discharge",
+        "compensated_available_capacity",
+        "li_ion",
+    ],
+    "GPS": [
+        "gps_fix",
+        "horizontal_accuracy",
+        "space_vehicle_info",
+    ],
+    "RF": [
+        "signal_strength",
+        "tx_status",
+        "rx_status",
+        "power",
+    ],
+    "Loaded Files": [
+        "fill_file_details",
+        "key_file_details",
+        "role_file_details",
+        "system_config_file_details",
+        "cam_vector_file_details",
+        "crypto",
+        "modem",
+    ],
+    "Audio": [
+        "headset",
+        "usbaudio",
+        "vol",
+        "alc",
+        "mic",
+        "sidetone",
+    ],
+}
+
+
+def _field_label(field_name: str) -> str:
+    """Map field name to human-readable label.
+
+    Uses a curated map for fields where .title() would produce awkward results
+    (acronyms like GPS, TX, RX, IPL; compound words; abbreviations). Falls back
+    to str.replace('_', ' ').title() for unmapped fields.
+    """
+    if field_name in _FIELD_LABEL_MAP:
+        return _FIELD_LABEL_MAP[field_name]
+    return field_name.replace("_", " ").title()
+
+
+def print_detailed_info(info: dict) -> None:
+    """Print extended radio details grouped by 7 categories.
+
+    Accepts the full info dict returned by SPRRadio.connect() (42 fields).
+    Prints a blank line followed by each category header, then indented
+    field=value rows. Missing/None fields display as 'unavailable' (D-02).
+
+    Respects NO_COLOR environment variable and non-TTY stdout:
+      - Color (bold category headers) only when stdout is a TTY AND NO_COLOR
+        is not set — matching the Phase 2 make_console() / NO_COLOR pattern.
+      - Plain text for piped output, CI environments, or NO_COLOR=1.
+    """
+    use_color = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
+    for category, fields in _DETAIL_CATEGORIES.items():
+        print()
+        if use_color:
+            print(f"\033[1m{category}:\033[0m")
+        else:
+            print(f"{category}:")
+        for field_name in fields:
+            value = info.get(field_name)
+            display_value = value if value is not None else "unavailable"
+            label = _field_label(field_name)
+            print(f"  {label}: {display_value}")
+
+
 def _run_info(radio: SPRRadio, args: argparse.Namespace) -> int:
-    """Run the --info / default path: connect and print serial + version."""
+    """Run the --info / default path: connect and print serial + version (and optionally full details)."""
     try:
         logger.debug("Connecting to target SPR radio...")
         info = radio.connect()
         print(f"Serial number: {info['serial_num']}")
-        print(f"Control software version: {info['control_software_version']}")
+        print(f"Control software version: {info.get('control_software_version') or 'unavailable'}")
+        frequency = info.get("frequency")
+        print(f"Frequency: {frequency if frequency is not None else 'unavailable'}")
+        if getattr(args, "detailed", False):
+            print_detailed_info(info)
         return 0
 
     except Exception as e:

@@ -150,6 +150,10 @@ class SPRRadio:
         """
         Executes Auth and Status transaction queries, then parses the status doc.
 
+        Returns a dict with all 42 extended radio state fields: serial_num (mandatory),
+        plus 41 optional fields across 6 categories: firmware, network, battery, GPS,
+        RF, loaded files, and audio. Fields absent from the radio response return None.
+
         Follows the capture-confirmed interleaved sequence (frames 1077-1083):
           1. Write auth frame
           2. Read (and discard) auth response
@@ -219,7 +223,7 @@ class SPRRadio:
             docs = protocol.extract_xml_documents(buf)
             for doc in docs:
                 try:
-                    info = protocol.parse_status(doc)
+                    info = protocol.parse_extended_status(doc)
                     return info
                 except ValueError:
                     # Ignore partial/unrecognized XML documents in the buffer
