@@ -86,8 +86,14 @@ def _handle_usb_error(e: Exception, debug: bool) -> int:
 
     err_msg = str(e)
 
-    if isinstance(e, RuntimeError) and "not found" in err_msg.lower():
-        print("ERROR: Radio not detected. Check USB cable and power.", file=sys.stderr)
+    if isinstance(e, RuntimeError):
+        # More specific error for device found but not accessible (Windows CDC/libusb conflict)
+        if "not accessible" in err_msg.lower() or "entity not found" in err_msg.lower():
+            print(f"ERROR: {e}", file=sys.stderr)
+        elif "not found" in err_msg.lower():
+            print("ERROR: Radio not detected. Check USB cable and power.", file=sys.stderr)
+        else:
+            print(f"ERROR: {e}", file=sys.stderr)
 
     elif isinstance(e, usb.core.USBError):
         # Permission Denied (Errno 13)

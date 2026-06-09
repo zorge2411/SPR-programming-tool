@@ -81,13 +81,24 @@ class SPRRadio:
     def setup_device(self, dev: usb.core.Device) -> None:
         """
         Performs kernel driver detachment and claims CDC interfaces 2 & 3.
-        
+
         On Windows, detaching is a silent no-op.
         """
         try:
             # Set the active configuration (idempotent call)
             dev.set_configuration()
         except usb.core.USBError as e:
+            # Errno 2 = "Entity not found" — device was enumerated but can't be opened
+            # Usually means Windows CDC driver is holding it or another app is using the COM port
+            if e.errno == 2:
+                raise RuntimeError(
+                    f"Failed to open radio (device found but not accessible). "
+                    f"This usually means:\n"
+                    f"  1. SPR Utility software or another app is using the COM port\n"
+                    f"  2. Windows CDC driver is blocking libusb (install WinUSB via Zadig)\n"
+                    f"  3. Try unplugging and replugging the USB cable\n"
+                    f"Underlying error: {e}"
+                ) from e
             raise RuntimeError(f"Failed to set configuration on USB device: {e}") from e
             
         for iface in (protocol.PROGRAMMING_CTRL_IFACE, protocol.PROGRAMMING_DATA_IFACE):
