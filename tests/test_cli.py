@@ -196,7 +196,7 @@ def test_upload_happy_path(tmp_path, monkeypatch, capsys):
 
     assert exit_code == 0
     captured = capsys.readouterr()
-    assert "✓ Uploaded and verified:" in captured.out
+    assert "[OK] Uploaded and verified:" in captured.out
     assert "radio 046932" in captured.out
     assert len(fake_instances) == 1
     assert fake_instances[0].close_called
@@ -320,7 +320,7 @@ def test_upload_verify_success_copy(monkeypatch, capsys):
         _os.unlink(path)
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert "✓ Uploaded and verified" in captured.out
+    assert "[OK] Uploaded and verified" in captured.out
     assert "radio 046932" in captured.out
     assert "radio 46932" not in captured.out  # leading zero must survive
 

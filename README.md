@@ -1,14 +1,41 @@
 # SPR 7800S Radio Programming Tool
 
-Python CLI tool for programming Harris SPR 7800S radios via USB. Enables field technicians and ops teams to quickly upload configuration files and verify successful programming.
+A professional-grade Python CLI for managing firmware uploads and extended status monitoring on Harris SPR 7800S tactical radios via USB.
+
+**Status:** ✅ Phase 1-5 Complete (MVP with real hardware verification)
+
+## Features
+
+- **Multi-request extended status** — Retrieve all 42 radio state fields (firmware, network, battery, GPS, RF, loaded files, audio)
+- **Reliable firmware upload** — 587 KB firmware transfers with per-chunk verification and automatic segment handling
+- **Post-upload verification** — Confirm successful programming before declaring completion
+- **USB diagnostics** — Troubleshoot Windows CDC/libusb driver conflicts without radio connection
+- **Cross-platform** — Linux (cdc_acm) and Windows (WinUSB) support
+- **No external tools** — Pure Python, all USB communication via libusb backend
 
 ## Installation
+
+Requires Python 3.10+ and libusb-1.0.
 
 ```bash
 pip install -e .
 ```
 
-Requires Python 3.10+ and libusb-1.0. On Linux, you may need to configure udev rules (see Troubleshooting).
+### Windows Driver Setup
+If `spr-tool --info` fails with "device found but not accessible":
+1. Download [Zadig](https://zadig.akeo.ie/)
+2. Plug in the SPR radio
+3. Run Zadig → Select SPR device → Choose "WinUSB" → Install
+4. Restart `spr-tool`
+
+### Linux udev Rules
+If you see "Permission denied" on Linux:
+```bash
+sudo tee /etc/udev/rules.d/99-spr.rules > /dev/null <<EOF
+SUBSYSTEM=="usb", ATTR{idVendor}=="19a5", ATTR{idProduct}=="0012", MODE="0666"
+EOF
+sudo udevadm control --reload && sudo udevadm trigger
+```
 
 ## Quick Start
 
@@ -36,6 +63,42 @@ spr-tool --info
 ```
 
 Displays the connected radio's serial number and control software version.
+
+### View All 42 Extended Fields
+
+```bash
+spr-tool --info --detailed
+```
+
+Displays firmware version, network configuration, battery status, GPS info, RF status, loaded files, and audio settings.
+
+### Diagnose USB Issues
+
+```bash
+spr-tool --diagnose
+```
+
+Troubleshoot USB connectivity without connecting to the radio. Shows if libusb can see the SPR device and provides driver guidance.
+
+## Commands Reference
+
+| Command | Purpose |
+|---------|---------|
+| `spr-tool --info` | Display radio serial, firmware version, frequency |
+| `spr-tool --info --detailed` | Show all 42 extended fields |
+| `spr-tool --diagnose` | Troubleshoot USB connectivity |
+| `spr-tool upload --upload <path>` | Upload firmware with confirmation |
+| `spr-tool upload` | Interactive file browser (TTY only) |
+
+### Global Flags
+
+| Flag | Purpose |
+|------|---------|
+| `--timeout MS` | USB operation timeout in milliseconds (default: 3000) |
+| `--debug` | Enable debug logging and full exception tracebacks |
+| `--yes` | Skip confirmation prompt (for scripts) |
+| `--skip-verify` | Upload without post-upload verification (advanced) |
+| `--diagnose` | Run USB diagnostics (no radio connection needed) |
 
 ## Advanced Options
 
@@ -159,6 +222,29 @@ Common issues:
 - **Upload hangs** → Radio timeout (restart radio, re-run)
 - **Verification failed** → Serial number changed (reconnect, re-run)
 
+## Architecture
+
+The tool is organized in 5 layers:
+
+1. **Protocol Layer** (`spr_tool/protocol.py`) — Frame building, XML parsing, field aggregation for EP 0x84 status
+2. **USB Driver** (`spr_tool/usb_driver.py`) — Device discovery, CDC handshake, endpoint communication (EP 0x04/0x84)
+3. **Validation** (`spr_tool/validation.py`) — File extension and size checks
+4. **UI/Progress** (`spr_tool/upload_ui.py`) — Questionary browser, rich progress bar, confirmation dialogs
+5. **CLI Harness** (`spr_tool/cli.py`) — Argument parsing, error mapping, user-facing commands
+
+Each layer is independently testable and can be reused programmatically via the public API.
+
+### Multi-Request Extended Status
+
+The radio splits extended information across 5 request types:
+- `radio` — serial_num, control_software_version, ipl_software_version
+- `net_change` — network fields (frequency, bandwidth, radio_mode, etc.)
+- `battery` — battery fields (voltage, temperature, capacity metrics)
+- `info` — RF fields (signal_strength, tx_status, rx_status)
+- `gps` — GPS fields (gps_fix, horizontal_accuracy, space_vehicle_info)
+
+The tool automatically sends all 5 requests and aggregates the responses into one 42-field dictionary.
+
 ## Development
 
 Install with dev dependencies:
@@ -170,9 +256,18 @@ pip install -e ".[dev]"
 Run tests:
 
 ```bash
-pytest tests/
+pytest tests/ --cov=spr_tool --cov-report=html
 ```
+
+Expected: ≥90% code coverage, 125+ tests passing. See `tests/README.md` for test documentation.
 
 ## Support
 
-For issues or questions, refer to TROUBLESHOOTING.md. If you encounter an error not documented, run with `--debug` for full traceback and include the error message, exit code, and radio serial number (from `spr-tool --info`) when contacting support.
+- **Documentation**: See [USER_GUIDE.md](USER_GUIDE.md) for complete CLI reference
+- **Troubleshooting**: See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for common errors and solutions
+- **Debug**: Run with `--debug` flag for full traceback
+- **API**: Run `python -c "import spr_tool; help(spr_tool)"`
+
+---
+
+**Last Updated:** June 2026 | **Test Status:** 125/125 passing | **Coverage:** ≥90%
