@@ -65,14 +65,18 @@ def test_cdc_handshake_sequence(mock_radio):
     assert args2[4] is None # No data stage
 
 def test_read_serial_num(mock_radio):
-    """Verify read_device_info successfully retrieves and parses serial."""
+    """Verify read_device_info successfully retrieves and parses all 42 extended fields."""
     radio = SPRRadio()
     info = radio.read_device_info(mock_radio)
-    
-    assert info == {
-        "serial_num": "046932",
-        "control_software_version": "SPR_RELEASE_B_7_06_00"
-    }
+
+    # Verify mandatory field and key optional fields are present
+    assert info["serial_num"] == "046932"
+    assert info["control_software_version"] == "SPR_RELEASE_B_7_06_00"
+    # Extended fields (Phase 5) should also be present
+    assert "ipl_software_version" in info
+    assert "frequency" in info
+    # Check it's a 42-field dict (1 mandatory + 41 optional)
+    assert len(info) == 42
     
     # Check that it wrote the correct frames to EP 0x04
     calls = mock_radio.write.call_args_list

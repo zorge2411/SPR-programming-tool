@@ -498,3 +498,190 @@ def test_upload_records_validation_failure(tmp_path, monkeypatch, capsys, audit_
     assert history[0].serial_num == "unknown"
     assert history[0].exit_code == 1
     assert "validation" in history[0].details.lower()
+
+
+# =========================================================================
+# Phase 5: Extended --info Details
+# =========================================================================
+
+# Full 42-field mock info dict for phase 5 tests
+_FULL_MOCK_INFO = {
+    "serial_num": "046932",
+    "control_software_version": "SPR_RELEASE_B_7_06_00",
+    "ipl_software_version": "04.05",
+    "net_name": None,
+    "frequency": "405.000",
+    "bandwidth": "25000",
+    "radio_mode": "normal",
+    "covert_mode": None,
+    "beacon_mode": None,
+    "plain_text_mode": None,
+    "relay_net": None,
+    "active_relay": None,
+    "role_id": None,
+    "echelon_id": None,
+    "battery_id": None,
+    "voltage": "7.4",
+    "temperature": "25.5",
+    "design_capacity": None,
+    "nominal_available_capacity": None,
+    "last_measured_discharge": None,
+    "compensated_available_capacity": None,
+    "li_ion": None,
+    "gps_fix": None,
+    "horizontal_accuracy": None,
+    "space_vehicle_info": None,
+    "signal_strength": "-100",
+    "tx_status": "idle",
+    "rx_status": "active",
+    "power": "high",
+    "fill_file_details": "loaded",
+    "key_file_details": "loaded",
+    "role_file_details": None,
+    "system_config_file_details": None,
+    "cam_vector_file_details": None,
+    "crypto": None,
+    "modem": None,
+    "headset": "enabled",
+    "usbaudio": "enabled",
+    "vol": None,
+    "alc": None,
+    "mic": None,
+    "sidetone": None,
+}
+
+
+class FakeRadioExtended(FakeRadio):
+    """FakeRadio that returns a full 42-field info dict for Phase 5 tests."""
+    def __init__(self, info_override=None, **kwargs):
+        super().__init__(**kwargs)
+        self._info = dict(_FULL_MOCK_INFO)
+        if info_override:
+            self._info.update(info_override)
+
+    def connect(self):
+        if self.should_fail:
+            raise self.fail_exc or RuntimeError("Radio not found (VID=0x19a5 PID=0x0012)")
+        return self._info
+
+
+def test_info_compact_output_default(monkeypatch, capsys):
+    """Phase 5: --info without --detailed shows compact 3-line output only."""
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadioExtended(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+
+    exit_code = main(["--info"])
+    assert exit_code == 0
+
+    captured = capsys.readouterr()
+    lines = [l for l in captured.out.splitlines() if l.strip()]
+
+    assert "Serial number: 046932" in captured.out
+    assert "Control software version: SPR_RELEASE_B_7_06_00" in captured.out
+    assert "Frequency: 405.000" in captured.out
+    # Compact mode must NOT include category headers
+    assert "Firmware:" not in captured.out
+    assert "Network:" not in captured.out
+    assert "Battery:" not in captured.out
+    # Exactly 3 non-empty lines in compact mode
+    assert len(lines) == 3, f"Expected 3 compact lines, got {len(lines)}: {lines}"
+
+
+def test_info_detailed_output_flag(monkeypatch, capsys):
+    """Phase 5: --info --detailed shows compact header + full category output."""
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadioExtended(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+
+    exit_code = main(["--info", "--detailed"])
+    assert exit_code == 0
+
+    captured = capsys.readouterr()
+
+    # Compact lines still present
+    assert "Serial number: 046932" in captured.out
+    assert "Control software version: SPR_RELEASE_B_7_06_00" in captured.out
+    assert "Frequency: 405.000" in captured.out
+
+    # All 7 category headers present
+    for cat in ["Firmware:", "Network:", "Battery:", "GPS:", "RF:", "Loaded Files:", "Audio:"]:
+        assert cat in captured.out, f"Missing category header: {cat}"
+
+    # Detailed output has many more than 3 lines
+    lines = [l for l in captured.out.splitlines() if l.strip()]
+    assert len(lines) > 50, f"Expected >50 lines for detailed output, got {len(lines)}"
+
+
+def test_info_detailed_missing_fields_show_unavailable(monkeypatch, capsys):
+    """Phase 5: Missing/None fields show as 'unavailable', not empty rows or crashes."""
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadioExtended(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+
+    exit_code = main(["--info", "--detailed"])
+    assert exit_code == 0
+
+    captured = capsys.readouterr()
+    # 'unavailable' should appear multiple times (many None fields)
+    count = captured.out.count("unavailable")
+    assert count >= 5, f"Expected at least 5 'unavailable' entries, got {count}"
+
+
+def test_info_no_color_env_variable(monkeypatch, capsys):
+    """Phase 5: NO_COLOR=1 suppresses ANSI codes from detailed output."""
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadioExtended(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    exit_code = main(["--info", "--detailed"])
+    assert exit_code == 0
+
+    captured = capsys.readouterr()
+    # No ANSI escape sequences
+    assert "\033[1m" not in captured.out, "ANSI bold escape found but NO_COLOR=1 was set"
+    assert "\033[0m" not in captured.out, "ANSI reset escape found but NO_COLOR=1 was set"
+
+
+def test_info_non_tty_fallback(monkeypatch, capsys):
+    """Phase 5: Non-TTY stdout (piped output) produces plain text without ANSI codes."""
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadioExtended(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: False)
+
+    exit_code = main(["--info", "--detailed"])
+    assert exit_code == 0
+
+    captured = capsys.readouterr()
+    # No ANSI escapes in piped output
+    assert "\033[1m" not in captured.out, "ANSI bold escape found on non-TTY output"
+    assert "\033[0m" not in captured.out, "ANSI reset escape found on non-TTY output"
+    # But content should still be present
+    assert "Firmware:" in captured.out, "Firmware category missing in non-TTY output"
+
+
+def test_info_detailed_flag_parsed_correctly(monkeypatch, capsys):
+    """Phase 5: --detailed flag parsed correctly in various argument combinations."""
+    from spr_tool.cli import build_parser
+
+    parser = build_parser()
+
+    # --info --detailed
+    args = parser.parse_args(["--info", "--detailed"])
+    assert args.detailed is True
+    assert args.info is True
+
+    # --info only
+    args2 = parser.parse_args(["--info"])
+    assert args2.detailed is False
+
+    # --detailed without --info (defaults should still work)
+    args3 = parser.parse_args(["--detailed"])
+    assert args3.detailed is True
