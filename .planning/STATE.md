@@ -3,7 +3,7 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: Executing Phase 03
-last_updated: "2026-06-01T22:06:20.766Z"
+last_updated: "2026-06-09T00:00:00Z"
 progress:
   total_phases: 7
   completed_phases: 3
@@ -23,11 +23,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 03-status-verification
-- **Current Plan**: 03-03 Task 1 complete (CLI wiring, commit 761f0cb); Task 2 is hardware UAT checkpoint (F4-r, F4-s) — awaiting real radio
-- **Progress**: Phase 1 complete, Phase 2 complete, Phase 3 plans 01-03 Task 1 done; Task 2 at hardware checkpoint
+- **Phase**: 03-status-verification — COMPLETE (all 3 plans done)
+- **Current Plan**: Phase 3 complete; Phase 4 (Polish) is next
+- **Progress**: Phase 1 complete, Phase 2 complete, Phase 3 complete (03-01, 03-02, 03-03 all done + hardware UAT F4-r/F4-s PASS)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-06-01
+- **Last Updated**: 2026-06-09
 
 ## Key Decisions
 
@@ -50,12 +50,13 @@ progress:
 17. **VerificationError.mode attribute (03-01)**: VERIFY_FAILURE_* string constants in protocol.py per D-08; .mode drives CLI named-failure-mode error copy
 18. **Drain uses raw channel-byte check not classifier (03-02)**: `_drain_post_verify_window()` uses `raw[4:8] == BROADCAST_CHANNEL` directly instead of `_classify_ep84_frame() == "broadcast"` because the Phase 2 classifier's fallback returns "broadcast" for ANY unknown channel, which would wrongly suppress Failed XML on non-NMEA channels
 19. **Exit code 2 for mid-upload RuntimeError (03-03)**: Per D-04 exit-code map; was exit 1 in Phase 2 (only validation/not-found paths remain exit 1). `radio.verify(info)` call placed inside existing `try/finally` so radio stays open for verify before `radio.close()` runs.
+20. **Hardware UAT on radio 047507 (03-03)**: Plan specified 046932; unit available was 047507 (same model SPR 7800S). Leading-zero preservation validated on 047507. File was 586733 bytes (not 601112 — same filename, different version). Both F4-r and F4-s PASS.
 
 ## Critical Path
 
 1. Phase 1 (USB Protocol) - **COMPLETE**
 2. Phase 2 (File Upload) - **COMPLETE** (hardware verified 2026-05-30)
-3. Phase 3 (Verification) - **IN PROGRESS** (plans 03-01, 03-02 complete; 03-03 Task 1 done, Task 2 hardware UAT pending)
+3. Phase 3 (Verification) - **COMPLETE** (all plans 03-01, 03-02, 03-03 done; hardware UAT F4-r/F4-s PASS on radio 047507)
 4. Phase 4 (Polish) - final hardening
 
 ## Risks & Mitigations
@@ -97,12 +98,12 @@ progress:
 | 02 | 05 | 360 | 2/3 | 3 (hardware checkpoint pending) |
 | 03 | 01 | 395 | 3/3 | 5 |
 | 03 | 02 | 480 | 1/1 | 4 |
-| 03 | 03 | 420 | 1/2 | 2 (Task 2 hardware UAT pending) |
+| 03 | 03 | 480 | 2/2 | 2 |
 
 ## Session Info
 
-- **Stopped at**: 03-03 Task 1 complete (feat(03-03) commit 761f0cb, 75 tests GREEN); paused at Task 2 hardware UAT checkpoint (F4-r / F4-s on real radio 046932)
-- **Last session**: 2026-06-01T22:10:00Z
+- **Stopped at**: 03-03 COMPLETE — hardware UAT F4-r + F4-s both PASS on radio 047507; Phase 3 fully done; Phase 4 (Logging & Polish) is next
+- **Last session**: 2026-06-09T00:00:00Z
 
 ## Next Steps
 

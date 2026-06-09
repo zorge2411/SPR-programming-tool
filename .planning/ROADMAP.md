@@ -96,7 +96,7 @@ Plans:
 Plans:
 - [x] 03-01-PLAN.md — Phase 3 fixtures, protocol constants/helpers (is_failed_response, VerificationError, VERIFY_FAILURE_*), RED test scaffolding for F4-a..F4-q (Wave 0, TDD)
 - [x] 03-02-PLAN.md — SPRRadio.verify() + _drain_post_verify_window() turning F4-e..F4-m GREEN (Wave 1, TDD)
-- [x] 03-03-PLAN.md — CLI wiring (--skip-verify, exit codes 0/2/3/4, named-mode error copy, ✓ Uploaded and verified success copy) + hardware UAT checkpoint F4-r/F4-s (Wave 2)
+- [x] 03-03-PLAN.md — CLI wiring (--skip-verify, exit codes 0/2/3/4, named-mode error copy, ✓ Uploaded and verified success copy) + hardware UAT F4-r/F4-s PASS on radio 047507 (Wave 2)
 
 ---
 
