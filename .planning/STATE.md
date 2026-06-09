@@ -2,13 +2,13 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: Ready to plan
-last_updated: "2026-06-09T06:33:53.596Z"
+status: Executing Phase 4
+last_updated: "2026-06-09T07:55:00.000Z"
 progress:
   total_phases: 7
   completed_phases: 3
-  total_plans: 12
-  completed_plans: 12
+  total_plans: 13
+  completed_plans: 13
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -23,9 +23,9 @@ progress:
 
 ## Current Status
 
-- **Phase**: 03-status-verification — COMPLETE (all 3 plans done)
-- **Current Plan**: Phase 3 complete; Phase 4 (Polish) is next
-- **Progress**: Phase 1 complete, Phase 2 complete, Phase 3 complete (03-01, 03-02, 03-03 all done + hardware UAT F4-r/F4-s PASS)
+- **Phase**: 04-logging-polish — IN PROGRESS (Wave 1 complete)
+- **Current Plan**: 04-01 COMPLETE (logging infrastructure foundation)
+- **Progress**: Phase 1-3 complete; Phase 4 Wave 1 complete (04-01 done); Phase 4 Wave 2-3 pending
 - **Created**: 2026-05-29
 - **Last Updated**: 2026-06-09
 
@@ -51,6 +51,8 @@ progress:
 18. **Drain uses raw channel-byte check not classifier (03-02)**: `_drain_post_verify_window()` uses `raw[4:8] == BROADCAST_CHANNEL` directly instead of `_classify_ep84_frame() == "broadcast"` because the Phase 2 classifier's fallback returns "broadcast" for ANY unknown channel, which would wrongly suppress Failed XML on non-NMEA channels
 19. **Exit code 2 for mid-upload RuntimeError (03-03)**: Per D-04 exit-code map; was exit 1 in Phase 2 (only validation/not-found paths remain exit 1). `radio.verify(info)` call placed inside existing `try/finally` so radio stays open for verify before `radio.close()` runs.
 20. **Hardware UAT on radio 047507 (03-03)**: Plan specified 046932; unit available was 047507 (same model SPR 7800S). Leading-zero preservation validated on 047507. File was 586733 bytes (not 601112 — same filename, different version). Both F4-r and F4-s PASS.
+21. **Audit-prefixed LogRecord fields (04-01)**: LogRecord has reserved attributes like `filename`, `pathname`, `lineno`. To avoid KeyError when passing extra dict to logger.info(), use audit_* prefix (audit_filename, audit_serial_num, etc.). Handler renames them back in JSON (timestamp, serial_num, etc.) for storage.
+22. **Custom AuditTrailHandler over python-json-logger library (04-01)**: Direct control over JSON structure, simpler debugging, avoids library complexity. Custom handler is 90 lines vs ~500 lines of library code; tests remain consistent.
 
 ## Critical Path
 
@@ -99,11 +101,12 @@ progress:
 | 03 | 01 | 395 | 3/3 | 5 |
 | 03 | 02 | 480 | 1/1 | 4 |
 | 03 | 03 | 480 | 2/2 | 2 |
+| 04 | 01 | 120 | 3/3 | 5 |
 
 ## Session Info
 
-- **Stopped at**: 03-03 COMPLETE — hardware UAT F4-r + F4-s both PASS on radio 047507; Phase 3 fully done; Phase 4 (Logging & Polish) is next
-- **Last session**: 2026-06-09T00:00:00Z
+- **Stopped at**: 04-01 COMPLETE — logging infrastructure foundation (AuditTrailHandler, audit_trail.py, 11 tests passing); Phase 4 Wave 1 done
+- **Last session**: 2026-06-09T07:55:00Z
 
 ## Next Steps
 
