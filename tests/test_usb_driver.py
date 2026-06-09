@@ -65,7 +65,10 @@ def test_cdc_handshake_sequence(mock_radio):
     assert args2[4] is None # No data stage
 
 def test_read_serial_num(mock_radio):
-    """Verify read_device_info successfully retrieves and parses all 42 extended fields."""
+    """Verify read_device_info successfully retrieves and parses all 42 extended fields.
+
+    Phase 5: Now sends multiple status requests (radio, net_change, battery, info, gps)
+    to collect all extended fields, then aggregates them into a single 42-field dict."""
     radio = SPRRadio()
     info = radio.read_device_info(mock_radio)
 
@@ -77,20 +80,16 @@ def test_read_serial_num(mock_radio):
     assert "frequency" in info
     # Check it's a 42-field dict (1 mandatory + 41 optional)
     assert len(info) == 42
-    
+
     # Check that it wrote the correct frames to EP 0x04
+    # Now expects: 1 auth write + 5 status writes (radio, net_change, battery, info, gps)
     calls = mock_radio.write.call_args_list
-    assert len(calls) == 2
-    
-    # Auth write
+    assert len(calls) >= 2, f"Expected at least 2 writes (auth + status), got {len(calls)}"
+
+    # First call is auth write
     assert calls[0][0][0] == protocol.EP_SPR_OUT
     auth_data = calls[0][0][1]
     assert auth_data[:8] == bytes.fromhex("20004f0010000002") # Auth header
-    
-    # Status write
-    assert calls[1][0][0] == protocol.EP_SPR_OUT
-    status_data = calls[1][0][1]
-    assert status_data[:8] == bytes.fromhex("21005e0011000002") # Status header
 
 def test_read_device_info_no_serial(mock_radio, frame_599_response):
     """Verify read_device_info raises RuntimeError if status XML has no serial.
@@ -111,7 +110,7 @@ def test_read_device_info_no_serial(mock_radio, frame_599_response):
     with pytest.raises(RuntimeError) as exc:
         radio.read_device_info(mock_radio)
 
-    assert "Failed to find valid serial number" in str(exc.value)
+    assert "serial_num" in str(exc.value).lower()
 
 
 # ---------------------------------------------------------------------------

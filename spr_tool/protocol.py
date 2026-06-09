@@ -32,6 +32,16 @@ CHANNEL_STATUS = b"\x11\x00\x00\x02"
 AUTH_QUERY_XML = b'<?xml version="1.0" encoding="utf-8" ?><auth><username name="" pass=""/></auth>'
 STATUS_QUERY_XML = b'<?xml version="1.0" encoding="UTF-8"?> <status> <request type="radio" report="now"/> </status>'
 
+# Phase 5: Extended status request types (from PCAP analysis)
+# The radio returns different fields based on the request type
+STATUS_REQUEST_TYPES = {
+    'radio': b'<?xml version="1.0" encoding="UTF-8"?><status><request type="radio"/></status>',
+    'net_change': b'<?xml version="1.0" encoding="UTF-8"?><status><request type="net_change"/></status>',
+    'battery': b'<?xml version="1.0" encoding="UTF-8"?><status><request type="battery"/></status>',
+    'info': b'<?xml version="1.0" encoding="UTF-8"?><status><request type="info"/></status>',
+    'gps': b'<?xml version="1.0" encoding="UTF-8"?><status><request type="gps"/></status>',
+}
+
 def pack_out_frame(msg_type: int, payload: bytes, channel: bytes) -> bytes:
     """
     Pack an outbound frame with an 8-byte LE header.
@@ -54,6 +64,24 @@ def build_auth_frame() -> bytes:
 def build_status_frame() -> bytes:
     """Build the exact 102-byte status query frame (frame 601)."""
     return pack_out_frame(MSG_STATUS, STATUS_QUERY_XML, CHANNEL_STATUS)
+
+def build_status_frame_for_type(request_type: str) -> bytes:
+    """Build a status query frame for a specific request type (Phase 5 extended status).
+
+    Args:
+        request_type: One of 'radio', 'net_change', 'battery', 'info', 'gps'
+
+    Returns:
+        Packed frame ready to send on EP 0x04
+
+    Raises:
+        ValueError: If request_type is not recognized
+    """
+    if request_type not in STATUS_REQUEST_TYPES:
+        raise ValueError(f"Unknown request type: {request_type}. Valid types: {list(STATUS_REQUEST_TYPES.keys())}")
+
+    payload = STATUS_REQUEST_TYPES[request_type]
+    return pack_out_frame(MSG_STATUS, payload, CHANNEL_STATUS)
 
 def extract_xml_documents(buf: bytes) -> list[str]:
     """
@@ -288,15 +316,16 @@ def parse_extended_status(xml_text: str) -> dict:
     except ET.ParseError as e:
         raise ValueError(f"Status XML parsing error: {e}") from e
 
-    # Mandatory field \u2014 raise if absent (mirrors parse_status behaviour)
+    # Serial_num: optional for Phase 5 multi-type responses (only in 'radio' type)
+    # but mandatory if this is the only response (backward compatibility)
     serial_elem = root.find("serial_num")
-    if serial_elem is None or not serial_elem.text:
-        raise ValueError("status response missing <serial_num> element (EP 0x84)")
-
     result: dict = {}
 
-    # --- Mandatory ---
-    result["serial_num"] = str(serial_elem.text)
+    if serial_elem is not None and serial_elem.text:
+        result["serial_num"] = str(serial_elem.text)
+    else:
+        result["serial_num"] = None
+        # Note: serial_num will be filled in later if this is part of aggregation
 
     # --- Firmware (2) ---
     result["control_software_version"] = _safe_text(root.find("control_software_version"))
@@ -369,6 +398,88 @@ def parse_extended_status(xml_text: str) -> dict:
     result["alc"] = _safe_text(root.find("alc"))
     result["mic"] = _safe_text(root.find("mic"))
     result["sidetone"] = _safe_text(root.find("sidetone"))
+
+    return result
+
+
+def aggregate_extended_status(*status_responses: dict) -> dict:
+    """Aggregate multiple extended status responses into a single 42-field dict.
+
+    Phase 5 Discovery (from PCAP analysis): The SPR utility software sends multiple
+    separate status requests to collect all extended fields:
+    - 'radio' type returns: serial_num, control_software_version, ipl_software_version
+    - 'net_change' type returns: net_name, frequency, bandwidth, radio_mode, etc.
+    - 'battery' type returns: li_ion status and battery fields
+    - 'info' type returns: signal_strength, tx_status, rx_status
+    - 'gps' type returns: gps_fix, horizontal_accuracy, space_vehicle_info
+
+    This function merges responses from multiple requests into one dict, with later
+    responses overwriting earlier ones (radio → net_change → battery → info → gps).
+
+    Args:
+        *status_responses: One or more dicts returned by parse_extended_status()
+
+    Returns:
+        dict with exactly 42 keys, merging all responses with later values taking
+        precedence. Missing fields remain None.
+
+    Example:
+        radio_resp = parse_extended_status('<status>...</status>')  # 3 fields
+        net_resp = parse_extended_status('<status>...</status>')    # 11 net fields
+        aggregated = aggregate_extended_status(radio_resp, net_resp)  # 3+11 fields
+    """
+    # Start with a full 42-key dict (all None)
+    result = {
+        'serial_num': None,
+        'control_software_version': None,
+        'ipl_software_version': None,
+        'net_name': None,
+        'frequency': None,
+        'bandwidth': None,
+        'radio_mode': None,
+        'covert_mode': None,
+        'beacon_mode': None,
+        'plain_text_mode': None,
+        'relay_net': None,
+        'active_relay': None,
+        'role_id': None,
+        'echelon_id': None,
+        'battery_id': None,
+        'voltage': None,
+        'temperature': None,
+        'design_capacity': None,
+        'nominal_available_capacity': None,
+        'last_measured_discharge': None,
+        'compensated_available_capacity': None,
+        'li_ion': None,
+        'gps_fix': None,
+        'horizontal_accuracy': None,
+        'space_vehicle_info': None,
+        'signal_strength': None,
+        'tx_status': None,
+        'rx_status': None,
+        'power': None,
+        'fill_file_details': None,
+        'key_file_details': None,
+        'role_file_details': None,
+        'system_config_file_details': None,
+        'cam_vector_file_details': None,
+        'crypto': None,
+        'modem': None,
+        'headset': None,
+        'usbaudio': None,
+        'vol': None,
+        'alc': None,
+        'mic': None,
+        'sidetone': None,
+    }
+
+    # Merge each response, overwriting None values with actual values
+    for resp in status_responses:
+        if resp:
+            for key, value in resp.items():
+                if key in result and value is not None:
+                    result[key] = value
 
     return result
 

@@ -295,12 +295,17 @@ def test_parse_extended_status_missing_fields():
 
 
 def test_parse_extended_status_missing_serial_num():
-    """Test 4: ValueError is raised (with 'serial_num' in message) when serial_num is absent."""
+    """Test 4 (Phase 5): serial_num can be absent (returns None) for partial responses.
+
+    Phase 5 supports multi-type requests where individual responses may lack serial_num
+    (e.g., 'net_change' type only has network fields). serial_num only appears in
+    'radio' type responses and is filled via aggregation."""
     from spr_tool.protocol import parse_extended_status
     xml_no_serial = '<?xml version="1.0"?><status><frequency>405.000</frequency></status>'
-    with pytest.raises(ValueError) as exc:
-        parse_extended_status(xml_no_serial)
-    assert "serial_num" in str(exc.value)
+    result = parse_extended_status(xml_no_serial)
+    assert result["serial_num"] is None, "serial_num should be None when absent"
+    assert result["frequency"] == "405.000", "other fields should still parse"
+    assert len(result) == 42, "should return full 42-key dict"
 
 
 def test_parse_extended_status_invalid_xml():

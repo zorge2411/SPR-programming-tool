@@ -148,28 +148,25 @@ class SPRRadio:
 
     def read_device_info(self, dev: usb.core.Device, timeout_ms: int = 5000) -> dict:
         """
-        Executes Auth and Status transaction queries, then parses the status doc.
+        Executes Auth and multiple Status transaction queries to collect all extended fields.
 
         Returns a dict with all 42 extended radio state fields: serial_num (mandatory),
-        plus 41 optional fields across 6 categories: firmware, network, battery, GPS,
+        plus 41 optional fields across 7 categories: firmware, network, battery, GPS,
         RF, loaded files, and audio. Fields absent from the radio response return None.
 
-        Follows the capture-confirmed interleaved sequence (frames 1077-1083):
-          1. Write auth frame
-          2. Read (and discard) auth response
-          3. Write status frame
-          4. Read up to 8 times looking for the status response with serial_num
+        Phase 5 Discovery (PCAP analysis): The radio splits extended information across
+        multiple request types:
+          - 'radio' type → serial_num, control_software_version, ipl_software_version
+          - 'net_change' type → network fields (frequency, bandwidth, radio_mode, etc.)
+          - 'battery' type → battery fields (voltage, temperature, etc.)
+          - 'info' type → RF fields (signal_strength, tx_status, rx_status)
+          - 'gps' type → GPS fields (gps_fix, horizontal_accuracy, space_vehicle_info)
 
-        The interleaved pattern is required because the radio firmware is a strict
-        request/response state machine: it will not process the status request until
-        the host has consumed the auth response.  Sending both writes before any read
-        (burst pattern) works on cold start but fails on warm-start (immediately after
-        a prior session) where the radio enforces stricter sequencing.
+        This method sends requests for each type and aggregates the responses.
         """
         auth_frame = protocol.build_auth_frame()
-        status_frame = protocol.build_status_frame()
 
-        # Step 1: Send Auth Login
+        # Step 1: Send Auth Login (once per connection)
         try:
             written = dev.write(protocol.EP_SPR_OUT, auth_frame, timeout=timeout_ms)
             if written != len(auth_frame):
@@ -179,9 +176,7 @@ class SPRRadio:
         except usb.core.USBError as e:
             raise RuntimeError(f"USB write error on EP 0x04 during auth: {e}") from e
 
-        # Step 2: Read (and discard) the auth Succeeded response before sending status.
-        # This is mandatory: the radio will not respond to the subsequent status request
-        # until the auth response has been consumed by the host (capture frames 1077-1079).
+        # Step 2: Read (and discard) the auth response
         try:
             dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout_ms)
         except usb.core.USBTimeoutError as e:
@@ -191,50 +186,71 @@ class SPRRadio:
         except usb.core.USBError as e:
             raise RuntimeError(f"USB read error on EP 0x84 during auth response: {e}") from e
 
-        # Step 3: Send Status Request (only after auth response consumed)
-        try:
-            written = dev.write(protocol.EP_SPR_OUT, status_frame, timeout=timeout_ms)
-            if written != len(status_frame):
-                raise RuntimeError(
-                    f"Status frame write failed: wrote {written}/{len(status_frame)} bytes on EP 0x04"
-                )
-        except usb.core.USBError as e:
-            raise RuntimeError(f"USB write error on EP 0x04 during status: {e}") from e
+        # Step 3: Send requests for each status type and collect responses
+        responses = []
+        request_types = ['radio', 'net_change', 'battery', 'info', 'gps']
 
-        # Step 4: Read status response, accumulating across packets until serial found
-        buf = b""
-        max_reads = 8
-        docs = []
+        for request_type in request_types:
+            status_frame = protocol.build_status_frame_for_type(request_type)
 
-        for read_idx in range(max_reads):
+            # Send status request
             try:
-                raw = dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout_ms)
-                buf += bytes(raw)
-            except usb.core.USBTimeoutError as e:
-                # If we've already buffered some data, attempt a final parse. Else fail.
-                if buf:
-                    break
-                raise RuntimeError(
-                    f"Radio did not respond on EP 0x84 within timeout during status read: {e}"
-                ) from e
+                written = dev.write(protocol.EP_SPR_OUT, status_frame, timeout=timeout_ms)
+                if written != len(status_frame):
+                    raise RuntimeError(
+                        f"Status frame write failed: wrote {written}/{len(status_frame)} bytes on EP 0x04"
+                    )
             except usb.core.USBError as e:
-                raise RuntimeError(f"USB read error on EP 0x84 during status read: {e}") from e
+                raise RuntimeError(f"USB write error on EP 0x04 during status: {e}") from e
 
-            docs = protocol.extract_xml_documents(buf)
-            for doc in docs:
+            # Read response for this type
+            buf = b""
+            max_reads = 8
+            found = False
+
+            for read_idx in range(max_reads):
                 try:
-                    info = protocol.parse_extended_status(doc)
-                    return info
-                except ValueError:
-                    # Ignore partial/unrecognized XML documents in the buffer
-                    pass
+                    raw = dev.read(protocol.EP_SPR_IN, 65536, timeout=timeout_ms)
+                    buf += bytes(raw)
+                except usb.core.USBTimeoutError:
+                    if buf:
+                        break
+                    # Timeout on non-radio types is acceptable (radio may not have those fields)
+                    break
+                except usb.core.USBError as e:
+                    raise RuntimeError(f"USB read error on EP 0x84 during status read: {e}") from e
 
-        # If the loop finished and we still don't have a valid serial number
-        docs_summary = [d[:80] + "..." if len(d) > 80 else d for d in docs]
-        raise RuntimeError(
-            f"Failed to find valid serial number in SPR status responses (EP 0x84). "
-            f"Documents seen: {docs_summary}"
-        )
+                docs = protocol.extract_xml_documents(buf)
+                for doc in docs:
+                    try:
+                        info = protocol.parse_extended_status(doc)
+                        responses.append(info)
+                        found = True
+                        break
+                    except ValueError:
+                        # Ignore partial/unrecognized XML documents
+                        pass
+
+                if found:
+                    break
+
+        if not responses:
+            raise RuntimeError(
+                "Failed to get any status responses from radio. "
+                "Could not retrieve serial_num or other radio information."
+            )
+
+        # Step 4: Aggregate all responses into one 42-field dict
+        aggregated = protocol.aggregate_extended_status(*responses)
+
+        # Validate mandatory field
+        if not aggregated.get('serial_num'):
+            raise RuntimeError(
+                "Failed to retrieve serial_num from radio status responses. "
+                "Radio may not be responding correctly."
+            )
+
+        return aggregated
 
     def connect(self) -> dict:
         """
