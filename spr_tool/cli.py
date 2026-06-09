@@ -470,7 +470,7 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             print(
-                f"Upload complete (unverified): {filename} ({total} bytes) → radio {serial}."
+                f"Upload complete (unverified): {filename} ({total} bytes) -> radio {serial}."
             )
 
             # Record skipped upload (--skip-verify)
