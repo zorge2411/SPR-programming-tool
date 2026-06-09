@@ -71,9 +71,12 @@ The Harris SPR 7800S uses a USB CDC (Communications Device Class) protocol:
 - Radio behavior on repeated uploads
 
 ## Current State
-- **Phase 1 (USB Protocol)**: complete — SPRRadio driver connects, handshakes, reads serial 046932 via EP 0x04/0x84.
-- **Phase 2 (File Upload & Transfer)**: complete (offline) — `spr-tool upload`/`--upload <path>` validates a .hcpa file, confirms against the connected radio, and uploads via the byte-confirmed 10-step stop-and-wait sequence with rich/non-TTY progress. 42/42 offline tests pass. One blocking item remains: the real 587 KB end-to-end upload must be verified on a physical SPR 7800S (tracked in 02-HUMAN-UAT.md; may surface the 0x0011/0x0015 multi-segment question).
-- **Next**: Phase 3 (Status & Verification).
+- **Phase 1 (USB Protocol)**: complete — SPRRadio driver connects, handshakes, reads serial via EP 0x04/0x84.
+- **Phase 2 (File Upload & Transfer)**: complete — hardware-verified 2026-05-30; 10-step stop-and-wait upload with rich/non-TTY progress and segment-boundary handling.
+- **Phase 3 (Status & Verification)**: complete (validated in Phase 3) — `SPRRadio.verify()` reads back status XML post-upload, confirms serial + version match; `--skip-verify` escape hatch with exit 4; 5 named failure modes (exit 3). Hardware UAT F4-r/F4-s PASS on radio 047507. 75/75 tests pass.
+- **Next**: Phase 4 (Logging & Polish) — audit trail, graceful errors, code cleanup.
+
+Last updated: 2026-06-09
 
 ## Decisions Made
 - **CLI/UI stack**: questionary (interactive file browser) + rich (progress bar) — chosen Phase 2 (D-08). NOT textual.
