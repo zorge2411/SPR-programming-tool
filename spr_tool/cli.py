@@ -13,6 +13,7 @@ import usb.core
 from spr_tool.usb_driver import SPRRadio
 from spr_tool import validation
 from spr_tool import protocol
+from spr_tool import audit_trail
 import spr_tool.upload_ui as upload_ui
 
 # Initialize root logger
@@ -176,6 +177,16 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
             print(f"ERROR: File is too large: {file_path}", file=sys.stderr)
         else:
             print(f"ERROR: File unreadable: {file_path}", file=sys.stderr)
+
+        # Record skipped upload (validation failed before connecting)
+        audit_trail.record_upload_attempt(
+            serial_num="unknown",
+            filename=os.path.basename(file_path),
+            filesize_bytes=0,
+            status="skipped",
+            exit_code=1,
+            error_message=f"Validation failed: {reason}"
+        )
         return 1
 
     if result.warning:
@@ -191,9 +202,23 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
             radio.close()
         except Exception:
             pass
+
+        # Record skipped upload (couldn't connect to get serial)
+        audit_trail.record_upload_attempt(
+            serial_num="unknown",
+            filename=os.path.basename(file_path),
+            filesize_bytes=result.size or 0,
+            status="skipped",
+            exit_code=1,
+            error_message=f"Failed to connect: {str(e)}"
+        )
         return _handle_usb_error(e, args.debug)
 
     serial = info["serial_num"]
+
+    # Get file size and name for confirmation and progress tracking
+    filename = os.path.basename(file_path)
+    total = os.path.getsize(file_path)
 
     # ------------------------------------------------------------------
     # Step 4: Confirmation prompt (default No, leading zeros preserved)
@@ -206,6 +231,16 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
 
     if not confirmed:
         print("Upload cancelled.")
+
+        # Record skipped upload (user declined)
+        audit_trail.record_upload_attempt(
+            serial_num=serial,
+            filename=filename,
+            filesize_bytes=total,
+            status="skipped",
+            exit_code=0,
+            error_message="User declined confirmation"
+        )
         radio.close()
         return 0
 
@@ -213,8 +248,6 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
     # Step 5: Upload with progress display
     # ------------------------------------------------------------------
     console = upload_ui.make_console()
-    filename = os.path.basename(file_path)
-    total = os.path.getsize(file_path)
     state = upload_ui.ProgressState(sent=0, total=total)
 
     try:
@@ -247,6 +280,17 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
                     "reconnect and re-run the upload.",
                     file=sys.stderr,
                 )
+
+            # Record failed upload (mid-stream error)
+            audit_trail.record_upload_attempt(
+                serial_num=serial,
+                filename=os.path.basename(file_path),
+                filesize_bytes=total,
+                status="failed",
+                exit_code=2,
+                error_message=str(e)
+            )
+
             # With --debug, surface the underlying RuntimeError text + traceback
             # so the multi-segment / mid-upload behavior can be diagnosed.
             if args.debug:
@@ -265,6 +309,16 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
             )
             print(
                 f"Upload complete (unverified): {filename} ({total} bytes) → radio {serial}."
+            )
+
+            # Record skipped upload (--skip-verify)
+            audit_trail.record_upload_attempt(
+                serial_num=serial,
+                filename=os.path.basename(file_path),
+                filesize_bytes=total,
+                status="skipped",
+                exit_code=4,
+                error_message="Verification skipped (--skip-verify flag)"
             )
             return 4
 
@@ -312,6 +366,17 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
                     "Do not power-cycle the radio; reconnect and re-run the upload.",
                     file=sys.stderr,
                 )
+
+            # Record failed upload (verification error)
+            audit_trail.record_upload_attempt(
+                serial_num=serial,
+                filename=os.path.basename(file_path),
+                filesize_bytes=total,
+                status="failed",
+                exit_code=3,
+                error_message=f"Verification failed: {mode}"
+            )
+
             if args.debug:
                 logger.debug("Verification failed", exc_info=True)
             return 3  # D-04: verify-failure exit code
@@ -319,6 +384,16 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
         # Verified success path.
         print(
             f"✓ Uploaded and verified: {filename} ({total} bytes) → radio {serial}."
+        )
+
+        # Record successful upload
+        audit_trail.record_upload_attempt(
+            serial_num=serial,
+            filename=os.path.basename(file_path),
+            filesize_bytes=total,
+            status="success",
+            exit_code=0,
+            error_message=None
         )
         return 0
     finally:

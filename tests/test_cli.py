@@ -1,5 +1,6 @@
 import pytest
 import sys
+import os
 from spr_tool.cli import main
 
 class FakeRadio:
@@ -361,3 +362,139 @@ def test_upload_midstream_runtimeerror_exit_2(monkeypatch, capsys):
     assert exit_code == 2, (
         f"expected exit 2 for mid-upload RuntimeError (D-04), got {exit_code}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Task 2 — Audit Trail Recording Tests
+# ---------------------------------------------------------------------------
+
+def test_upload_records_success(tmp_path, monkeypatch, capsys, audit_logger):
+    """Task 2: Successful upload records success with exit code 0."""
+    hcpa_file = tmp_path / "firmware.hcpa"
+    hcpa_file.write_bytes(b"\x00" * 600_000)
+
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadio(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    from spr_tool.upload_ui import ProgressState
+    from io import StringIO
+
+    def fake_run_upload(radio, file_path, serial, console, state=None):
+        size = os.path.getsize(file_path)
+        if state is None:
+            state = ProgressState(sent=size, total=size)
+        else:
+            state.sent = size
+            state.total = size
+        return state
+
+    monkeypatch.setattr("spr_tool.upload_ui.run_upload_with_progress", fake_run_upload)
+    # Capture print output to avoid Unicode issues
+    monkeypatch.setattr("sys.stdout", StringIO())
+
+    exit_code = main(["upload", "--upload", str(hcpa_file)])
+    assert exit_code == 0
+
+    # Verify audit trail recorded success
+    from spr_tool import audit_trail
+    history = audit_trail.read_history()
+    assert len(history) == 1
+    assert history[0].status == "success"
+    assert history[0].serial_num == "046932"
+    assert history[0].filename == "firmware.hcpa"
+    assert history[0].exit_code == 0
+
+
+def test_upload_records_user_cancelled(tmp_path, monkeypatch, capsys, audit_logger):
+    """Task 2: User declined confirmation records skipped with exit code 0."""
+    hcpa_file = tmp_path / "firmware.hcpa"
+    hcpa_file.write_bytes(b"\x00" * 600_000)
+
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadio(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: False)
+
+    exit_code = main(["upload", "--upload", str(hcpa_file)])
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "Upload cancelled." in captured.out
+
+    # Verify audit trail recorded skipped
+    from spr_tool import audit_trail
+    history = audit_trail.read_history()
+    assert len(history) == 1
+    assert history[0].status == "skipped"
+    assert history[0].serial_num == "046932"
+    assert history[0].exit_code == 0
+    assert "declined" in history[0].details.lower()
+
+
+def test_upload_records_failure_disconnection(tmp_path, monkeypatch, capsys, audit_logger):
+    """Task 2: Disconnection error records failed with exit code 2."""
+    hcpa_file = tmp_path / "firmware.hcpa"
+    hcpa_file.write_bytes(b"\x00" * 600_000)
+
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadio(
+            timeout_ms=timeout_ms,
+            upload_fail=True,
+            upload_exc=RuntimeError("Radio disconnected during upload (errno 19).")
+        )
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+    monkeypatch.setattr("spr_tool.upload_ui.confirm_upload", lambda serial: True)
+    from spr_tool.upload_ui import ProgressState
+    from io import StringIO
+
+    def fake_run_upload(radio, file_path, serial, console, state=None):
+        # Simulate partial upload then failure
+        size = os.path.getsize(file_path)
+        if state is None:
+            state = ProgressState(sent=int(size/2), total=size)
+        else:
+            state.sent = int(size / 2)
+            state.total = size
+        # Now fail
+        radio.send_file(file_path)
+        return state
+
+    monkeypatch.setattr("spr_tool.upload_ui.run_upload_with_progress", fake_run_upload)
+    monkeypatch.setattr("sys.stdout", StringIO())
+
+    exit_code = main(["upload", "--upload", str(hcpa_file)])
+    assert exit_code == 2
+    captured = capsys.readouterr()
+    assert "disconnected" in captured.err.lower()
+
+    # Verify audit trail recorded failure
+    from spr_tool import audit_trail
+    history = audit_trail.read_history()
+    assert len(history) == 1
+    assert history[0].status == "failed"
+    assert history[0].serial_num == "046932"
+    assert history[0].exit_code == 2
+    assert "disconnected" in history[0].details.lower()
+
+
+def test_upload_records_validation_failure(tmp_path, monkeypatch, capsys, audit_logger):
+    """Task 2: Validation failure records skipped with exit code 1."""
+    def mock_radio_init(timeout_ms=3000):
+        return FakeRadio(timeout_ms=timeout_ms)
+
+    monkeypatch.setattr("spr_tool.cli.SPRRadio", mock_radio_init)
+
+    exit_code = main(["upload", "--upload", "/nope/missing.hcpa"])
+    assert exit_code == 1
+
+    # Verify audit trail recorded skipped
+    from spr_tool import audit_trail
+    history = audit_trail.read_history()
+    assert len(history) == 1
+    assert history[0].status == "skipped"
+    assert history[0].serial_num == "unknown"
+    assert history[0].exit_code == 1
+    assert "validation" in history[0].details.lower()
