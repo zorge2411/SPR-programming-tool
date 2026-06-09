@@ -48,6 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable debug logging and show full tracebacks on exceptions."
     )
+    parser.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="Run USB diagnostics to troubleshoot device discovery issues (no connection required)."
+    )
 
     # Subcommands
     subparsers = parser.add_subparsers(dest="command")
@@ -553,6 +558,12 @@ def main(argv=None) -> int:
     else:
         logging.getLogger().setLevel(logging.INFO)
         logger.setLevel(logging.INFO)
+
+    # Diagnostics mode (no radio needed)
+    if args.diagnose:
+        from spr_tool.usb_diagnostics import diagnose
+        diagnose()
+        return 0
 
     radio = SPRRadio(timeout_ms=args.timeout)
 
