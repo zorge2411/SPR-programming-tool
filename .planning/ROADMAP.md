@@ -7,11 +7,32 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 
 ---
 
-## Milestone 2: v1.1+ — Planned
+## Milestone 2: v1.1+ — In Progress
+
+### Phase 7: Upload Success Details
+**Goal**: Enhance upload success message to display frequency alongside file size and serial number.
+
+**Requirements Covered**: Enhancement (UX improvement)
+
+**Deliverables**:
+- Update success message to include frequency in MHz format
+- Frequency read from extended status info dict
+- Graceful handling if frequency unavailable
+- Updated tests to verify frequency appears in output
+
+**Plans:** 1 plan
+- [ ] 07-01-PLAN.md — Update success message with frequency display
+
+**Acceptance**:
+- Success message shows: filename, file size, serial number, frequency
+- Frequency displays as "XXX.X MHz" format
+- Tests verify all fields present
+
+---
 
 Future enhancements:
-- Phase 7: Operations & Monitoring (multiple radio support, advanced logging)
-- Phase 8+: Additional features (TBD based on user feedback)
+- Phase 8: Operations & Monitoring (multiple radio support, advanced logging)
+- Phase 9+: Additional features (TBD based on user feedback)
 
 ---
 
