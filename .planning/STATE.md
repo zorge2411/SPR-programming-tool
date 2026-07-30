@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: milestone
 status: In progress
-last_updated: "2026-07-30T08:29:08.348Z"
+last_updated: "2026-07-30T08:36:28.000Z"
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 30
-  completed_plans: 25
+  completed_plans: 26
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02 executed)
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02, 08-03 executed)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02 complete (2/7)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02, 08-03 complete (3/7)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (Wave 1 complete: platform-conditional libusb backend fix + pi optional-dependency group; pi_config.py + pi_firmware_pointer.py + tests)
+- **Last Updated**: 2026-07-30 (Wave 2: PiButtons GPIO wrapper + D-05 physical-confirm gate, pi_buttons.py + tests)
 
 ## Key Decisions
 
@@ -69,6 +69,8 @@ progress:
 32. **pi_config.py as single shared constants module (08-02)**: GPIO/SPI pin numbers, debounce time, and ACTIVE_FIRMWARE_POINTER path centralized in one module so pi_buttons.py (08-03), pi_display.py (08-04), and pi_ui.py (08-05/06) all import from one place; placeholder pin values documented as pending hardware-gated confirmation in 08-07.
 33. **get_active_firmware_path() read-only, no write path (08-02)**: D-07 (SSH-only firmware switching) enforced by omission — pi_firmware_pointer.py contains no function capable of writing the pointer, not a runtime guard. NoActiveFirmwareError raised for both missing pointer and broken-symlink/non-file target.
 34. **Windows-symlink-skip test accommodation (08-02)**: tests/test_pi_firmware_pointer.py wraps pointer.symlink_to() in a helper that pytest.skip()s on OSError (WinError 1314 confirmed on this dev host); missing-pointer and plain-file tests always run unconditionally. Pi/Linux target is unaffected (symlinks always work unprivileged there).
+35. **PiButtons.wait_for_confirm() as sole D-05 gate (08-03)**: D-pad Left/Right pins are never constructed by PiButtons (not just unused) — enforces 08-UI-SPEC.md's "reserved, unused this phase" contract at the code level. wait_for_confirm() returns True only on button_a.is_pressed, False on button_b.is_pressed or timeout elapsed; no touch-derived signal can produce True from this class.
+36. **gpiozero.Button monkeypatch pattern (08-03)**: Tests patch `spr_tool.pi_buttons.Button` with a lightweight FakeButton before instantiating PiButtons, so the suite runs on Windows dev machines with no real GPIO/SPI hardware and no gpiozero pin-factory fallback needed at test time.
 
 ## Critical Path
 
@@ -127,12 +129,13 @@ progress:
 | 05 | 05 (gap) | 420 | 2/2 | 2 |
 | 08 | 01 | 480 | 2/2 | 4 |
 | 08 | 02 | 540 | 2/2 | 3 |
+| 08 | 03 | 180 | 2/2 | 2 |
 
 ## Session Info
 
-- **Stopped at**: Wave 1 complete (08-01, 08-02)
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-03-PLAN.md`
-- **Test status**: 127 tests passing, 2 skipped (Windows symlink-privilege accommodation)
+- **Stopped at**: 08-03 complete (Wave 2: PiButtons D-05 confirm gate)
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-04-PLAN.md`
+- **Test status**: 134 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
 
 ## Next Steps
@@ -144,5 +147,6 @@ progress:
 5. ~~Add + execute Phase 7 (Upload Success Details — frequency in success message)~~ DONE
 6. ~~Discuss + plan Phase 8 (Raspberry Pi Zero Deployment) — 7 plans created~~ DONE
 7. ~~Execute 08-01-PLAN.md (platform-conditional libusb backend fix + pi extra)~~ DONE
-8. **NEXT**: Execute 08-02-PLAN.md — Shared pi_config.py constants + active-firmware pointer resolution (D-06/D-07)
-   - `/gsd:plan-phase 8` — once context is gathered, create research → planning → execution roadmap
+8. ~~Execute 08-02-PLAN.md (Shared pi_config.py constants + active-firmware pointer resolution)~~ DONE
+9. ~~Execute 08-03-PLAN.md (PiButtons GPIO wrapper + D-05 physical-confirm gate)~~ DONE
+10. **NEXT**: Execute 08-04-PLAN.md — pi_display.py screen rendering per 08-UI-SPEC.md (all 8 screens)
