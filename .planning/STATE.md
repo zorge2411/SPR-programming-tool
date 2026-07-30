@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: milestone
 status: In progress
-last_updated: "2026-07-30T12:59:04Z"
+last_updated: "2026-07-30T13:30:00Z"
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 30
-  completed_plans: 28
+  completed_plans: 29
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02, 08-03, 08-04, 08-05 executed)
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01 through 08-06 executed)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02, 08-03, 08-04, 08-05 complete (5/7)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02, 08-03, 08-04, 08-05, 08-06 complete (6/7)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (Wave 3 complete: PiApp state machine core — Home Menu/Radio Info/Diagnostics/Error Overlay + spr-tool-pi entry point)
+- **Last Updated**: 2026-07-30 (Wave 4 complete: PiApp upload flow — S1 Upload Confirm/D-05 gate, S1-empty No Firmware, S2 Upload Progress, S3 Upload Result all outcome variants)
 
 ## Key Decisions
 
@@ -77,6 +77,9 @@ progress:
 40. **_build_info_fields surfaces only the 42 curated _DETAIL_CATEGORIES fields (08-05)**: serial_num deliberately excluded from Radio Info screen data — not part of CLI `--info --detailed`'s 7-category/42-field mapping, so `pi_ui.py` reuses that exact mapping unmodified rather than adding new fields.
 41. **_enter_radio_info() always closes radio connection in finally (08-05)**: Radio Info screen only needs a snapshot of connect()'s return dict, not a held-open connection, while the technician reads the scrollable field list.
 42. **PiApp run()/_render()/_step() dispatch skeleton as 08-06 contract (08-05)**: S1/S1-empty/S2/S3 left as explicit NotImplementedError stubs; 08-06-PLAN.md extends this same class rather than inventing new wiring.
+43. **wait_for_confirm() single call site enforced textually (08-06)**: `_handle_upload_confirm_input()` is the only method that calls `PiButtons.wait_for_confirm()`; `grep -c "wait_for_confirm" spr_tool/pi_ui.py` returns exactly 1, proving the D-05 gate has no alternate path — comment wording was deliberately trimmed to avoid a second literal match.
+44. **radio.close() called in every _run_upload() outcome branch (08-06)**: mid-stream failure, verify failure, and success all close the radio connection before transitioning to STATE_UPLOAD_RESULT, so the S3 result screen is never shown with a connection left open.
+45. **S2 _step() is a no-op (08-06)**: _run_upload() already executes synchronously inside _handle_upload_confirm_input() and transitions state before _step() is next called for STATE_UPLOAD_PROGRESS, matching the CLI's own blocking send_file() behavior (no threading introduced).
 
 ## Critical Path
 
@@ -138,12 +141,13 @@ progress:
 | 08 | 03 | 180 | 2/2 | 2 |
 | 08 | 04 | 300 | 3/3 | 2 |
 | 08 | 05 | 900 | 3/3 | 3 |
+| 08 | 06 | 1500 | 3/3 | 2 |
 
 ## Session Info
 
-- **Stopped at**: Wave 3 complete (08-05)
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-06-PLAN.md`
-- **Test status**: 158 tests passing, 2 skipped (Windows symlink-privilege accommodation)
+- **Stopped at**: Wave 4 complete (08-06)
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md`
+- **Test status**: 163 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
 
 ## Next Steps
@@ -159,4 +163,5 @@ progress:
 9. ~~Execute 08-03-PLAN.md (PiButtons GPIO wrapper + D-05 physical-confirm gate)~~ DONE
 10. ~~Execute 08-04-PLAN.md (pi_display.py screen rendering per 08-UI-SPEC.md, all 8 screens)~~ DONE
 11. ~~Execute 08-05-PLAN.md (PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + entry point)~~ DONE
-12. **NEXT**: Execute 08-06-PLAN.md — Upload flow: Confirm/No-Firmware/Progress/Result screens (D-05 gate wired end-to-end)
+12. ~~Execute 08-06-PLAN.md (Upload flow: Confirm/No-Firmware/Progress/Result screens, D-05 gate wired end-to-end)~~ DONE
+13. **NEXT**: Execute 08-07-PLAN.md (final Phase 8 plan — see .planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md for scope, likely the hardware-gated deploy/checkpoint plan)
