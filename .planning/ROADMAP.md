@@ -54,11 +54,11 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 - Raspberry Pi OS variant: Bookworm Lite (32-bit/armhf), confirmed to still support the original Pi Zero v1.3
 - SSH auth: key-based: NOT yet configured as of research date (2026-07-30) — established as an explicit checkpoint in 08-07-PLAN.md, not assumed
 
-**Plans:** 7 plans across 5 waves — see `.planning/phases/08-raspberry-pi-deployment/` (2/7 complete)
+**Plans:** 7 plans across 5 waves — see `.planning/phases/08-raspberry-pi-deployment/` (3/7 complete)
 - [x] 08-01-PLAN.md — Platform-conditional libusb backend fix (Linux/armhf vs Windows) + pyproject.toml `pi` extra
 - [x] 08-02-PLAN.md — Shared pi_config.py constants + active-firmware pointer resolution (D-06/D-07)
 - [ ] 08-03-PLAN.md — PiButtons GPIO wrapper + physical-button-only confirm gate (D-05)
-- [ ] 08-04-PLAN.md — pi_display.py screen rendering per 08-UI-SPEC.md (all 8 screens)
+- [x] 08-04-PLAN.md — pi_display.py screen rendering per 08-UI-SPEC.md (all 8 screens)
 - [ ] 08-05-PLAN.md — PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + spr-tool-pi entry point
 - [ ] 08-06-PLAN.md — Upload flow: Confirm/No-Firmware/Progress/Result screens (D-05 gate wired end-to-end)
 - [ ] 08-07-PLAN.md — Deploy script + systemd unit + SSH auth + hardware bring-up checkpoint

@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: milestone
 status: In progress
-last_updated: "2026-07-30T08:29:08.348Z"
+last_updated: "2026-07-30T08:38:48Z"
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 30
-  completed_plans: 25
+  completed_plans: 26
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02 executed)
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02, 08-04 executed)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02 complete (2/7)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02, 08-04 complete
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (Wave 1 complete: platform-conditional libusb backend fix + pi optional-dependency group; pi_config.py + pi_firmware_pointer.py + tests)
+- **Last Updated**: 2026-07-30 (Wave 2: pi_display.py Pillow rendering layer for all 8 screens + tests)
 
 ## Key Decisions
 
@@ -69,6 +69,9 @@ progress:
 32. **pi_config.py as single shared constants module (08-02)**: GPIO/SPI pin numbers, debounce time, and ACTIVE_FIRMWARE_POINTER path centralized in one module so pi_buttons.py (08-03), pi_display.py (08-04), and pi_ui.py (08-05/06) all import from one place; placeholder pin values documented as pending hardware-gated confirmation in 08-07.
 33. **get_active_firmware_path() read-only, no write path (08-02)**: D-07 (SSH-only firmware switching) enforced by omission — pi_firmware_pointer.py contains no function capable of writing the pointer, not a runtime guard. NoActiveFirmwareError raised for both missing pointer and broken-symlink/non-file target.
 34. **Windows-symlink-skip test accommodation (08-02)**: tests/test_pi_firmware_pointer.py wraps pointer.symlink_to() in a helper that pytest.skip()s on OSError (WinError 1314 confirmed on this dev host); missing-pointer and plain-file tests always run unconditionally. Pi/Linux target is unaffected (symlinks always work unprivileged there).
+35. **Shared _draw_heading_bar/_draw_footer_hint/_draw_body_lines helpers (08-04)**: Internal implementation detail factoring out title-bar/footer/body-copy layout math repeated across 8 render_* functions; not part of the plan's fixed public export list.
+36. **render_field_list row count computed from layout constants (08-04)**: `(DISPLAY_HEIGHT - CONTENT_TOP - SAFE_MARGIN) // row_height` instead of a hardcoded max-rows value, so it stays correct if typography constants change.
+37. **Lazy luma import only inside create_device() (08-04)**: pi_display.py has no top-level `import luma` — grep-confirmed and test-guarded via `sys.modules` inspection, so the module imports cleanly on hosts without SPI/luma.lcd hardware (this Windows dev machine included).
 
 ## Critical Path
 
@@ -127,12 +130,13 @@ progress:
 | 05 | 05 (gap) | 420 | 2/2 | 2 |
 | 08 | 01 | 480 | 2/2 | 4 |
 | 08 | 02 | 540 | 2/2 | 3 |
+| 08 | 04 | 300 | 3/3 | 2 |
 
 ## Session Info
 
-- **Stopped at**: Wave 1 complete (08-01, 08-02)
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-03-PLAN.md`
-- **Test status**: 127 tests passing, 2 skipped (Windows symlink-privilege accommodation)
+- **Stopped at**: Wave 2 (08-04 complete)
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-05-PLAN.md`
+- **Test status**: 144 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
 
 ## Next Steps
