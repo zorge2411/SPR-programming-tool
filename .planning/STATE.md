@@ -2,13 +2,13 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: milestone
-status: Ready to plan
-last_updated: "2026-06-09T10:13:11.030Z"
+status: In progress
+last_updated: "2026-07-30T08:29:08.348Z"
 progress:
   total_phases: 8
   completed_phases: 7
-  total_plans: 23
-  completed_plans: 23
+  total_plans: 30
+  completed_plans: 24
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — context gathered (ready for planning)
-- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 context captured)
-- **Progress**: Phases 1-7 complete; Phase 8 CONTEXT.md written, no plans yet
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned, 08-01 executed)
+- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 complete (1/7)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (Phase 8 discuss-phase session completed; 08-CONTEXT.md + 08-DISCUSSION-LOG.md created)
+- **Last Updated**: 2026-07-30 (08-01-PLAN.md executed: platform-conditional libusb backend fix + pi optional-dependency group)
 
 ## Key Decisions
 
@@ -63,6 +63,9 @@ progress:
 26. **gps_fix and horizontal_accuracy use XML value attribute not text (05-01)**: `<gps_fix value="0"/>` — parser must use `.get("value")` not `.text`. This is the real capture format from spr_sus_capture.json frame 164.
 27. **Extended status fixture synthesized from real+representative values (05-01)**: Radio sends separate typed status responses (radio/net_change/battery/gps/mission). Fixture combines real values from frames 154/174/178/164/116+132 with synthesized Audio fields (not in capture).
 28. **_safe_attr() helper for XML value-attribute fields (05-05)**: GPS fields gps_fix and horizontal_accuracy use self-closing attribute-only XML elements; added _safe_attr() alongside _safe_text() to read .get("value"). Gap 2 from 05-VERIFICATION.md closed.
+29. **_select_libusb_backend(system=None) helper (08-01)**: Windows branch keeps the `libusb` PyPI wheel's bundled DLL (find_library override, imported only inside that branch); Linux/default branch calls `usb.backend.libusb1.get_backend()` with no override, letting pyusb's own `ctypes.util.find_library("usb-1.0")` discover the apt-installed system `libusb-1.0-0` — fixes the armv6l ImportError on Pi Zero (08-RESEARCH.md Pitfall 1) without touching Windows behavior.
+30. **usb_diagnostics.py imports _LIBUSB1_BACKEND from usb_driver.py (08-01)**: Removes a previously duplicated, independently-drifting copy of Windows-only backend construction — single source of truth.
+31. **pi extra scoped to gpiozero + luma.lcd only (08-01)**: spidev/Pillow/numpy deliberately excluded from pyproject.toml's `pi` optional-dependency group — those must be installed via apt on the Pi per 08-RESEARCH.md Pitfall 3 (piwheels/PyPI risk on armv6l), not pulled from PyPI.
 
 ## Critical Path
 
@@ -119,12 +122,13 @@ progress:
 | 05 | 03 | 344 | 4/4 | 3 |
 | 05 | 04 (gap) | 420 | 2/2 | 2 |
 | 05 | 05 (gap) | 420 | 2/2 | 2 |
+| 08 | 01 | 480 | 2/2 | 4 |
 
 ## Session Info
 
-- **Stopped at**: Phase 8 context gathered
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-CONTEXT.md`
-- **Test status**: 125 tests passing
+- **Stopped at**: Completed 08-01-PLAN.md
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-02-PLAN.md`
+- **Test status**: 127 tests passing (125 existing + 2 new backend-selection tests)
 - **Last session**: 2026-07-30
 
 ## Next Steps
@@ -134,7 +138,7 @@ progress:
 3. ~~Plan + execute Phase 6 (Testing & Documentation)~~ DONE
 4. ~~Ship v1.0 milestone (tagged, archived, pushed to GitHub)~~ DONE
 5. ~~Add + execute Phase 7 (Upload Success Details — frequency in success message)~~ DONE
-6. ~~Discuss Phase 8 (Raspberry Pi Zero Deployment) — hardware, operating model, firmware delivery, deployment/autostart all decided~~ DONE
-7. **NEXT**: Plan Phase 8 — `/gsd:plan-phase 8`
-   - `/gsd:discuss-phase 8` — resolve open questions (LCD/button hardware, GPIO pinout, USB-OTG port contention, headless service story, SSH auth)
+6. ~~Discuss + plan Phase 8 (Raspberry Pi Zero Deployment) — 7 plans created~~ DONE
+7. ~~Execute 08-01-PLAN.md (platform-conditional libusb backend fix + pi extra)~~ DONE
+8. **NEXT**: Execute 08-02-PLAN.md — Shared pi_config.py constants + active-firmware pointer resolution (D-06/D-07)
    - `/gsd:plan-phase 8` — once context is gathered, create research → planning → execution roadmap

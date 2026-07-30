@@ -20,6 +20,10 @@ dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
 ]
+pi = [
+    "gpiozero>=2.0",
+    "luma.lcd>=2.13",
+]
 
 [project.scripts]
 spr-tool = "spr_tool.cli:main"

@@ -6,24 +6,43 @@ performing the CDC line coding handshake, and querying status/reading serial.
 
 import logging
 import os
+import platform
 import struct
 import warnings
 import usb.backend.libusb1
 import usb.core
 import usb.util
-import libusb
 from spr_tool import protocol
 
-# Build the libusb-1.0 backend once at import time, pointing pyusb at the
-# pre-built DLL that ships inside the `libusb` wheel.  On every platform the
-# `libusb` package locates the correct shared library for the running OS/arch
-# and exposes it as libusb.dll; using _name gives us the filesystem path that
-# usb.backend.libusb1.get_backend() needs via its find_library callback.
-# Without this, pyusb's auto-discovery fails on Windows because libusb is not
-# on the system PATH or in System32.
-_LIBUSB1_BACKEND = usb.backend.libusb1.get_backend(
-    find_library=lambda _candidate: libusb.dll._name
-)
+
+def _select_libusb_backend(system: str | None = None):
+    """Return the pyusb libusb1 backend appropriate for the current platform.
+
+    On Windows, points pyusb at the `libusb` PyPI package's bundled DLL
+    (find_library override) — Windows has no system libusb-1.0 on PATH.
+    On Linux (including Raspberry Pi OS armhf on the Pi Zero), returns
+    pyusb's default backend with NO find_library override, letting pyusb's
+    own ctypes.util.find_library("usb-1.0") locate the apt-installed
+    libusb-1.0-0 system library. The `libusb` PyPI package's bundled binary
+    is deliberately NOT used on Linux: on armv6l it resolves to an empty
+    binary slot and raises ImportError (08-RESEARCH.md Pitfall 1, HIGH
+    confidence, root-caused via github.com/karpierz/libusb source inspection).
+
+    Args:
+      system: override for platform.system() (used by tests); if None,
+              the real platform.system() is queried.
+    """
+    if system is None:
+        system = platform.system()
+    if system == "Windows":
+        import libusb
+        return usb.backend.libusb1.get_backend(
+            find_library=lambda _candidate: libusb.dll._name
+        )
+    return usb.backend.libusb1.get_backend()
+
+
+_LIBUSB1_BACKEND = _select_libusb_backend()
 
 # Setup simple logger
 logger = logging.getLogger("spr_tool.usb_driver")
