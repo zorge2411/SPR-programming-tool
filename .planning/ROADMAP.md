@@ -56,7 +56,7 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 
 **Plans:** 7 plans across 5 waves — see `.planning/phases/08-raspberry-pi-deployment/`
 - [ ] 08-01-PLAN.md — Platform-conditional libusb backend fix (Linux/armhf vs Windows) + pyproject.toml `pi` extra
-- [ ] 08-02-PLAN.md — Shared pi_config.py constants + active-firmware pointer resolution (D-06/D-07)
+- [x] 08-02-PLAN.md — Shared pi_config.py constants + active-firmware pointer resolution (D-06/D-07)
 - [ ] 08-03-PLAN.md — PiButtons GPIO wrapper + physical-button-only confirm gate (D-05)
 - [ ] 08-04-PLAN.md — pi_display.py screen rendering per 08-UI-SPEC.md (all 8 screens)
 - [ ] 08-05-PLAN.md — PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + spr-tool-pi entry point

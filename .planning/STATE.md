@@ -1,14 +1,14 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.1
-milestone_name: milestone
+milestone: v1.0
+milestone_name: Completion Summary
 status: Ready to plan
-last_updated: "2026-06-09T10:13:11.030Z"
+last_updated: "2026-07-30T08:28:46.629Z"
 progress:
   total_phases: 8
   completed_phases: 7
-  total_plans: 23
-  completed_plans: 23
+  total_plans: 30
+  completed_plans: 24
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — context gathered (ready for planning)
-- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 context captured)
-- **Progress**: Phases 1-7 complete; Phase 8 CONTEXT.md written, no plans yet
+- **Phase**: 08-raspberry-pi-deployment — plans created (7 plans), execution in progress (08-02 complete)
+- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned + executing)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01..08-07), 08-02 complete (pi_config.py + pi_firmware_pointer.py, D-06/D-07)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (Phase 8 discuss-phase session completed; 08-CONTEXT.md + 08-DISCUSSION-LOG.md created)
+- **Last Updated**: 2026-07-30 (08-02-PLAN.md executed: pi_config.py + pi_firmware_pointer.py + tests)
 
 ## Key Decisions
 
@@ -63,6 +63,9 @@ progress:
 26. **gps_fix and horizontal_accuracy use XML value attribute not text (05-01)**: `<gps_fix value="0"/>` — parser must use `.get("value")` not `.text`. This is the real capture format from spr_sus_capture.json frame 164.
 27. **Extended status fixture synthesized from real+representative values (05-01)**: Radio sends separate typed status responses (radio/net_change/battery/gps/mission). Fixture combines real values from frames 154/174/178/164/116+132 with synthesized Audio fields (not in capture).
 28. **_safe_attr() helper for XML value-attribute fields (05-05)**: GPS fields gps_fix and horizontal_accuracy use self-closing attribute-only XML elements; added _safe_attr() alongside _safe_text() to read .get("value"). Gap 2 from 05-VERIFICATION.md closed.
+29. **pi_config.py as single shared constants module (08-02)**: GPIO/SPI pin numbers, debounce time, and ACTIVE_FIRMWARE_POINTER path centralized in one module so pi_buttons.py (08-03), pi_display.py (08-04), and pi_ui.py (08-05/06) all import from one place; placeholder pin values documented as pending hardware-gated confirmation in 08-07.
+30. **get_active_firmware_path() read-only, no write path (08-02)**: D-07 (SSH-only firmware switching) enforced by omission — pi_firmware_pointer.py contains no function capable of writing the pointer, not a runtime guard. NoActiveFirmwareError raised for both missing pointer and broken-symlink/non-file target.
+31. **Windows-symlink-skip test accommodation (08-02)**: tests/test_pi_firmware_pointer.py wraps pointer.symlink_to() in a helper that pytest.skip()s on OSError (WinError 1314 confirmed on this dev host); missing-pointer and plain-file tests always run unconditionally. Pi/Linux target is unaffected (symlinks always work unprivileged there).
 
 ## Critical Path
 
@@ -119,12 +122,13 @@ progress:
 | 05 | 03 | 344 | 4/4 | 3 |
 | 05 | 04 (gap) | 420 | 2/2 | 2 |
 | 05 | 05 (gap) | 420 | 2/2 | 2 |
+| 08 | 02 | 540 | 2/2 | 3 |
 
 ## Session Info
 
-- **Stopped at**: Phase 8 context gathered
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-CONTEXT.md`
-- **Test status**: 125 tests passing
+- **Stopped at**: Completed 08-02-PLAN.md (pi_config.py + pi_firmware_pointer.py, D-06/D-07)
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-02-SUMMARY.md`
+- **Test status**: 127 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
 
 ## Next Steps
