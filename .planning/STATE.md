@@ -1,6 +1,6 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.0
+milestone: v1.1
 milestone_name: milestone
 status: Ready to plan
 last_updated: "2026-06-09T10:13:11.030Z"
@@ -20,14 +20,17 @@ progress:
 - Phase 5 added (originally added as Phase 7 via /gsd:add-phase, then moved into Milestone 1 / MVP and renumbered): Extended `--info` Radio Details — parse expanded EP 0x84 status XML from `spr_sus_capture.json` (IPL version, frequency, battery, GPS, loaded files, audio, RF status). Depends on Phase 1 only.
 - Milestone 2 phases renumbered to make room: Testing & Documentation (Phase 5 → Phase 6); Operations & Monitoring (Phase 6 → Phase 7).
 - ROADMAP timeline + Go/No-Go updated: MVP now Phase 1-5 (+3 days), Milestone 2 now Phase 6-7.
+- v1.0 shipped 2026-06-09 (Phases 1-6, tagged, archived to .planning/milestones/).
+- Phase 7 added and completed (v1.1): Upload Success Details — frequency shown in upload success message.
+- Phase 8 added via /gsd:add-phase (2026-06-09): Raspberry Pi Zero Deployment — deploy spr-tool to a Pi Zero at 192.168.68.117 with LCD + physical buttons, via SSH/SCP. Scope is draft-only; many open questions (LCD driver, GPIO pinout, single USB-OTG port contention with radio, headless service story) — needs `/gsd:discuss-phase 8` before planning.
 
 ## Current Status
 
-- **Phase**: 07-upload-success-details — COMPLETE (1/1 plans)
-- **Milestone**: v1.0 shipped (2026-06-09); v1.1+ in progress
-- **Progress**: Phases 1-7 complete; upload success message now shows frequency
+- **Phase**: 08-raspberry-pi-deployment — added, not yet discussed/planned
+- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 added)
+- **Progress**: Phases 1-7 complete; Phase 8 scoped as draft in ROADMAP.md, no plans yet
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-06-09 (Phase 7 executed and verified — 125/125 tests passing)
+- **Last Updated**: 2026-06-09 (Phase 8 added — Raspberry Pi Zero deployment)
 
 ## Key Decisions
 
@@ -124,12 +127,11 @@ progress:
 
 ## Next Steps
 
-1. ~~Execute 02-02 (protocol upload builders — Wave 1)~~ DONE
-2. ~~Execute 02-03 (pre-upload file validation — Wave 2: F2-d/e/f GREEN)~~ DONE
-3. ~~Execute 02-04 (send_file() upload driver — Wave 2: F3 GREEN)~~ DONE
-4. ~~Execute 02-05 Tasks 1-2 (CLI upload path — upload_ui.py + cli.py upload wiring)~~ DONE
-5. ~~Execute 04-01 (logging infrastructure foundation)~~ DONE
-6. ~~Execute 04-02 (USB disconnection + CLI audit trail + confirmation dialogs)~~ DONE
-7. ~~Execute 04-03 (public API + documentation + dependencies finalization)~~ DONE
-8. **NEXT**: Plan Phase 5 (Extended --info, depends only on Phase 1)
-   - `/gsd:plan-phase 5` — creates research → planning → execution roadmap
+1. ~~Execute 02-02 through 04-03 (Phases 2-4)~~ DONE
+2. ~~Plan + execute Phase 5 (Extended --info)~~ DONE
+3. ~~Plan + execute Phase 6 (Testing & Documentation)~~ DONE
+4. ~~Ship v1.0 milestone (tagged, archived, pushed to GitHub)~~ DONE
+5. ~~Add + execute Phase 7 (Upload Success Details — frequency in success message)~~ DONE
+6. **NEXT**: Discuss then plan Phase 8 (Raspberry Pi Zero Deployment)
+   - `/gsd:discuss-phase 8` — resolve open questions (LCD/button hardware, GPIO pinout, USB-OTG port contention, headless service story, SSH auth)
+   - `/gsd:plan-phase 8` — once context is gathered, create research → planning → execution roadmap

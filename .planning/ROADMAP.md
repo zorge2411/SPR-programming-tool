@@ -30,8 +30,33 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 
 ---
 
+### Phase 8: Raspberry Pi Zero Deployment
+**Goal**: Deploy spr-tool to a standalone Raspberry Pi Zero unit with an LCD + physical buttons, reachable over the network for deployment via SSH/SCP.
+
+**Requirements Covered**: Deployment (not yet detailed — needs discuss-phase/research)
+
+**Target Hardware**: Raspberry Pi Zero, IP `192.168.68.117`, LCD display with physical buttons attached (model/pinout TBD), deployment via SSH/SCP.
+
+**Deliverables** (draft — refine via `/gsd:discuss-phase 8` and `/gsd:plan-phase 8`):
+- SSH/SCP-based deployment mechanism to push spr_tool onto the Pi
+- Physical LCD + button UI layer (or a minimal wrapper around the existing CLI) suited to the Pi Zero's constraints (ARMv6, limited RAM)
+- Headless/on-boot operation story (systemd service or equivalent) — TBD
+- Verification that USB radio communication (libusb) works on Raspberry Pi OS / Pi Zero's USB-OTG port
+
+**Dependencies**: Phases 1-7 complete (spr-tool core functionality)
+
+**Open Questions** (surface in discuss-phase):
+- LCD model/driver (I2C/SPI character LCD vs. framebuffer display?) and button GPIO pin mapping
+- Whether the Pi Zero replaces the laptop-driven CLI entirely, or acts as a fixed-station companion device
+- Pi Zero's single USB-OTG port — radio connection vs. LCD/buttons vs. network, and how they coexist
+- Raspberry Pi OS variant (Lite vs. full) and Python version available on-device
+- Authentication for SSH/SCP deployment (key-based assumed but unconfirmed)
+
+**Plans:** Not yet planned — run `/gsd:discuss-phase 8` then `/gsd:plan-phase 8`
+
+---
+
 Future enhancements:
-- Phase 8: Operations & Monitoring (multiple radio support, advanced logging)
 - Phase 9+: Additional features (TBD based on user feedback)
 
 ---
