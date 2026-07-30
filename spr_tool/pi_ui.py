@@ -8,14 +8,16 @@ State machine per 08-UI-SPEC.md Screen Inventory:
 """
 import contextlib
 import io
+import os
 import sys
 
-from spr_tool import pi_display
+from spr_tool import audit_trail, pi_display, protocol
 from spr_tool.cli import _DETAIL_CATEGORIES, _field_label
 from spr_tool.pi_buttons import PiButtons
 from spr_tool.pi_firmware_pointer import NoActiveFirmwareError, get_active_firmware_path
 from spr_tool.usb_diagnostics import diagnose
 from spr_tool.usb_driver import SPRRadio
+from spr_tool.validation import validate_hcpa_file
 
 NAV_POLL_INTERVAL_S = 0.05
 
@@ -89,6 +91,8 @@ class PiApp:
         self.result_heading = ""
         self.result_body: list[str] = []
         self.result_variant = "success"
+        self._progress_sent = 0
+        self._progress_total = 0
 
     def run(self) -> None:
         """Main appliance loop (systemd ExecStart target, D-10). Renders the
@@ -127,14 +131,38 @@ class PiApp:
                     d, self.error_heading, self.error_body
                 ),
             )
-        elif self.state in (
-            self.STATE_UPLOAD_CONFIRM,
-            self.STATE_NO_FIRMWARE,
-            self.STATE_UPLOAD_PROGRESS,
-            self.STATE_UPLOAD_RESULT,
-        ):
-            raise NotImplementedError(
-                f"_render: state {self.state!r} implemented in 08-06-PLAN.md"
+        elif self.state == self.STATE_UPLOAD_CONFIRM:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_upload_confirm(
+                    d,
+                    self.pending_firmware_path.name,
+                    self.pending_firmware_path.stat().st_size,
+                    self.pending_serial,
+                ),
+            )
+        elif self.state == self.STATE_NO_FIRMWARE:
+            pi_display.render_frame(
+                self.device, lambda d: pi_display.render_no_firmware(d)
+            )
+        elif self.state == self.STATE_UPLOAD_PROGRESS:
+            pct = (
+                int(self._progress_sent / self._progress_total * 100)
+                if getattr(self, "_progress_total", 0)
+                else 0
+            )
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_progress(
+                    d, pct, self._progress_sent, self._progress_total, self.pending_serial
+                ),
+            )
+        elif self.state == self.STATE_UPLOAD_RESULT:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_result(
+                    d, self.result_heading, self.result_body, self.result_variant
+                ),
             )
         else:
             raise NotImplementedError(f"_render: unhandled state {self.state!r}")
@@ -146,15 +174,14 @@ class PiApp:
             self._handle_scrollable_input()
         elif self.state == self.STATE_ERROR:
             self._handle_error_input()
-        elif self.state in (
-            self.STATE_UPLOAD_CONFIRM,
-            self.STATE_NO_FIRMWARE,
-            self.STATE_UPLOAD_PROGRESS,
-            self.STATE_UPLOAD_RESULT,
-        ):
-            raise NotImplementedError(
-                f"_step: state {self.state!r} implemented in 08-06-PLAN.md"
-            )
+        elif self.state == self.STATE_UPLOAD_CONFIRM:
+            self._handle_upload_confirm_input()
+        elif self.state == self.STATE_NO_FIRMWARE:
+            self._handle_no_firmware_input()
+        elif self.state == self.STATE_UPLOAD_PROGRESS:
+            pass
+        elif self.state == self.STATE_UPLOAD_RESULT:
+            self._handle_upload_result_input()
         else:
             raise NotImplementedError(f"_step: unhandled state {self.state!r}")
 
@@ -201,9 +228,120 @@ class PiApp:
             self.state = self.error_return_state
 
     def _enter_upload(self) -> None:
-        """Stub — full S1/S1-empty/S2/S3 upload flow implemented in
-        08-06-PLAN.md."""
-        raise NotImplementedError("_enter_upload implemented in 08-06-PLAN.md")
+        try:
+            path = get_active_firmware_path()
+        except NoActiveFirmwareError:
+            self.state = self.STATE_NO_FIRMWARE
+            return
+
+        result = validate_hcpa_file(str(path))
+        if not result.ok:
+            self.error_heading = "Firmware Invalid"
+            self.error_body = [f"Active file failed", f"validation: {result.reason}"]
+            self.error_return_state = self.STATE_HOME
+            self.state = self.STATE_ERROR
+            return
+
+        try:
+            info = self.radio.connect()
+        except Exception as e:
+            self._enter_error(e, return_state=self.STATE_HOME)
+            return
+
+        self.pending_firmware_path = path
+        self.pending_info = info
+        self.pending_serial = info["serial_num"]
+        self.state = self.STATE_UPLOAD_CONFIRM
+
+    def _handle_upload_confirm_input(self) -> None:
+        # D-05 hard gate: this is the ONLY call site for the PiButtons physical
+        # confirm-blocking method below. No touch handler exists anywhere in
+        # this class, so a True result can only ever come from button A.
+        confirmed = self.buttons.wait_for_confirm(timeout=None)
+        if confirmed:
+            self.state = self.STATE_UPLOAD_PROGRESS
+            self._run_upload()
+        else:
+            self.radio.close()
+            self.state = self.STATE_HOME
+
+    def _handle_no_firmware_input(self) -> None:
+        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+            self.state = self.STATE_HOME
+
+    def _on_upload_progress(self, sent: int, total: int) -> None:
+        self._progress_sent = sent
+        self._progress_total = total
+
+    def _run_upload(self) -> None:
+        path = self.pending_firmware_path
+        filename = path.name
+        total = os.path.getsize(path)
+        self._progress_sent = 0
+        self._progress_total = total
+
+        try:
+            self.radio.send_file(str(path), on_progress=self._on_upload_progress)
+        except RuntimeError as e:
+            msg = str(e).lower()
+            if "disconnect" in msg:
+                heading, body = "Radio Disconnected", ["USB cable unplugged", "during upload.", "Reconnect, retry."]
+            elif "timeout" in msg or "stopped responding" in msg:
+                heading, body = "Radio Not Responding", ["Radio timed out", "during upload.", "Check cable, retry."]
+            else:
+                pct = int(self._progress_sent / total * 100) if total else 0
+                heading, body = "Upload Failed", [f"Failed at {pct}%", f"({self._progress_sent}/{total} bytes)", "Do NOT power-cycle.", "Reconnect, retry."]
+            self.result_heading = heading
+            self.result_body = body
+            self.result_variant = "error"
+            audit_trail.record_upload_attempt(
+                serial_num=self.pending_serial, filename=filename,
+                filesize_bytes=total, status="failed", exit_code=2,
+                error_message=str(e),
+            )
+            self.radio.close()
+            self.state = self.STATE_UPLOAD_RESULT
+            return
+
+        try:
+            self.radio.verify(self.pending_info)
+        except protocol.VerificationError as ve:
+            mode_copy = {
+                protocol.VERIFY_FAILURE_SERIAL_MISMATCH: ("Verify Failed", ["Radio serial changed.", "Do NOT power-cycle.", "Reconnect, retry."]),
+                protocol.VERIFY_FAILURE_STATUS_TIMEOUT: ("Verify Failed", ["No response after", "upload. Do NOT", "power-cycle. Retry."]),
+                protocol.VERIFY_FAILURE_POST_EOF_TIMEOUT: ("Verify Failed", ["No response after", "upload. Do NOT", "power-cycle. Retry."]),
+                protocol.VERIFY_FAILURE_ANOMALOUS_RESPONSE: ("Verify Failed", ["Radio reported", "failure. Do NOT", "power-cycle. Retry."]),
+                protocol.VERIFY_FAILURE_MALFORMED_XML: ("Verify Failed", ["Could not read radio", "status. Do NOT", "power-cycle. Retry."]),
+            }
+            self.result_heading, self.result_body = mode_copy.get(
+                ve.mode, ("Verify Failed", [str(ve)[:24]])
+            )
+            self.result_variant = "error"
+            audit_trail.record_upload_attempt(
+                serial_num=self.pending_serial, filename=filename,
+                filesize_bytes=total, status="failed", exit_code=3,
+                error_message=f"Verification failed: {ve.mode}",
+            )
+            self.radio.close()
+            self.state = self.STATE_UPLOAD_RESULT
+            return
+
+        frequency = self.pending_info.get("frequency")
+        freq_str = f"{frequency / 1_000_000:.1f} MHz" if frequency else "unavailable"
+        self.result_heading = "Upload Complete"
+        self.result_body = [filename, f"{total} bytes -> {self.pending_serial}", f"@ {freq_str}"]
+        self.result_variant = "success"
+        audit_trail.record_upload_attempt(
+            serial_num=self.pending_serial, filename=filename,
+            filesize_bytes=total, status="success", exit_code=0,
+            error_message=None,
+        )
+        self.radio.close()
+        self.state = self.STATE_UPLOAD_RESULT
+
+    def _handle_upload_result_input(self) -> None:
+        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+            self.state = self.STATE_HOME
 
     def _enter_radio_info(self) -> None:
         try:
