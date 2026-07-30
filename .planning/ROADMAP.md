@@ -33,26 +33,35 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 ### Phase 8: Raspberry Pi Zero Deployment
 **Goal**: Deploy spr-tool to a standalone Raspberry Pi Zero unit with an LCD + physical buttons, reachable over the network for deployment via SSH/SCP.
 
-**Requirements Covered**: Deployment (not yet detailed — needs discuss-phase/research)
+**Requirements Covered**: No formal REQ-IDs — scope is governed by 08-CONTEXT.md's locked decisions D-01 through D-11 (target hardware, standalone-appliance operating model, physical-button upload confirm, fixed-firmware-file + SSH-pointer model, repeatable deploy script, systemd autostart).
 
-**Target Hardware**: Raspberry Pi Zero, IP `192.168.68.117`, LCD display with physical buttons attached (model/pinout TBD), deployment via SSH/SCP.
+**Target Hardware**: Original Raspberry Pi Zero / Zero W (v1.3, single-core ARMv6, 512MB RAM) at IP `192.168.68.117`, with a 1.54" resistive touchscreen (240x240, ST7789-family SPI panel) + physical D-pad/action-button HAT, deployment via SSH/SCP.
 
-**Deliverables** (draft — refine via `/gsd:discuss-phase 8` and `/gsd:plan-phase 8`):
-- SSH/SCP-based deployment mechanism to push spr_tool onto the Pi
-- Physical LCD + button UI layer (or a minimal wrapper around the existing CLI) suited to the Pi Zero's constraints (ARMv6, limited RAM)
-- Headless/on-boot operation story (systemd service or equivalent) — TBD
-- Verification that USB radio communication (libusb) works on Raspberry Pi OS / Pi Zero's USB-OTG port
+**Deliverables**:
+- Platform-conditional libusb backend fix so pyusb works on the Pi Zero's armv6l architecture (system libusb-1.0-0 via apt, not the `libusb` PyPI wheel — see 08-RESEARCH.md Pitfall 1)
+- Standalone touchscreen + physical-button appliance UI (`spr_tool/pi_ui.py` + `pi_display.py`/`pi_buttons.py`/`pi_config.py`/`pi_firmware_pointer.py`) covering Upload + Radio Info + Diagnostics, reusing the existing `SPRRadio`/`validate_hcpa_file`/`diagnose`/`audit_trail` modules unmodified
+- Physical-button-only upload confirmation gate (D-05) — touch alone can never trigger a firmware overwrite
+- Fixed-folder + active-file-pointer firmware model (D-06/D-07), switchable only over SSH
+- Repeatable SSH/SCP deploy script (`deploy/deploy.sh`) + systemd unit (`deploy/spr-tool-pi.service`) for boot-to-UI autostart (D-09/D-10)
+- Hardware-gated verification: real GPIO pin confirmation, live deploy dry run, boot test, and real-radio USB smoke test
 
 **Dependencies**: Phases 1-7 complete (spr-tool core functionality)
 
-**Open Questions** (surface in discuss-phase):
-- LCD model/driver (I2C/SPI character LCD vs. framebuffer display?) and button GPIO pin mapping
-- Whether the Pi Zero replaces the laptop-driven CLI entirely, or acts as a fixed-station companion device
-- Pi Zero's single USB-OTG port — radio connection vs. LCD/buttons vs. network, and how they coexist
-- Raspberry Pi OS variant (Lite vs. full) and Python version available on-device
-- Authentication for SSH/SCP deployment (key-based assumed but unconfirmed)
+**Resolved during discuss-phase/research** (see 08-CONTEXT.md and 08-RESEARCH.md):
+- Display/touch: ST7789V + XPT2046-family resistive touch (product-family match, LOW confidence on exact SKU — hardware-gated checkpoint in 08-07-PLAN.md confirms real pin numbers)
+- Operating model: standalone appliance (touchscreen/buttons drive the full field workflow; SSH used only for deployment/firmware updates)
+- USB-OTG contention: none — SPI/GPIO (40-pin header) and USB-OTG (micro-USB data port) are physically independent controllers on the BCM2835, confirmed HIGH confidence
+- Raspberry Pi OS variant: Bookworm Lite (32-bit/armhf), confirmed to still support the original Pi Zero v1.3
+- SSH auth: key-based: NOT yet configured as of research date (2026-07-30) — established as an explicit checkpoint in 08-07-PLAN.md, not assumed
 
-**Plans:** Not yet planned — run `/gsd:discuss-phase 8` then `/gsd:plan-phase 8`
+**Plans:** 7 plans across 5 waves — see `.planning/phases/08-raspberry-pi-deployment/`
+- [ ] 08-01-PLAN.md — Platform-conditional libusb backend fix (Linux/armhf vs Windows) + pyproject.toml `pi` extra
+- [ ] 08-02-PLAN.md — Shared pi_config.py constants + active-firmware pointer resolution (D-06/D-07)
+- [ ] 08-03-PLAN.md — PiButtons GPIO wrapper + physical-button-only confirm gate (D-05)
+- [ ] 08-04-PLAN.md — pi_display.py screen rendering per 08-UI-SPEC.md (all 8 screens)
+- [ ] 08-05-PLAN.md — PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + spr-tool-pi entry point
+- [ ] 08-06-PLAN.md — Upload flow: Confirm/No-Firmware/Progress/Result screens (D-05 gate wired end-to-end)
+- [ ] 08-07-PLAN.md — Deploy script + systemd unit + SSH auth + hardware bring-up checkpoint
 
 ---
 
