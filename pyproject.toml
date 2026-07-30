@@ -27,6 +27,7 @@ pi = [
 
 [project.scripts]
 spr-tool = "spr_tool.cli:main"
+spr-tool-pi = "spr_tool.pi_ui:main"
 
 [tool.setuptools.packages.find]
 include = ["spr_tool*"]

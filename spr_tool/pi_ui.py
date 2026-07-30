@@ -1,0 +1,269 @@
+"""Standalone touchscreen + button appliance UI for the Raspberry Pi Zero
+deployment (Phase 8). Console-script entry point: spr-tool-pi (see
+pyproject.toml). Systemd invokes main() directly on boot (D-10).
+
+State machine per 08-UI-SPEC.md Screen Inventory:
+  S0 Home Menu | S1 Upload Confirm | S1_EMPTY No Firmware | S2 Upload Progress
+  | S3 Upload Result | S4 Radio Info | S5 Diagnostics | S_ERR Error Overlay
+"""
+import contextlib
+import io
+import sys
+
+from spr_tool import pi_display
+from spr_tool.cli import _DETAIL_CATEGORIES, _field_label
+from spr_tool.pi_buttons import PiButtons
+from spr_tool.pi_firmware_pointer import NoActiveFirmwareError, get_active_firmware_path
+from spr_tool.usb_diagnostics import diagnose
+from spr_tool.usb_driver import SPRRadio
+
+NAV_POLL_INTERVAL_S = 0.05
+
+
+def _build_info_fields(info: dict) -> list[tuple[str, str]]:
+    """Flatten the 42-field extended status dict into (label, value) rows,
+    grouped by the same 7 categories as CLI `--info --detailed`
+    (spr_tool.cli._DETAIL_CATEGORIES) — same data, same grouping, no
+    reimplementation (D-04)."""
+    rows: list[tuple[str, str]] = []
+    for category, field_names in _DETAIL_CATEGORIES.items():
+        rows.append((f"-- {category} --", ""))
+        for field_name in field_names:
+            value = info.get(field_name)
+            display_value = value if value is not None else "unavailable"
+            rows.append((_field_label(field_name), str(display_value)))
+    return rows
+
+
+def _build_diagnostics_fields() -> list[tuple[str, str]]:
+    """Capture diagnose()'s stdout (unmodified) and present each line as a
+    scrollable row — reuses the CLI's exact diagnostic output instead of
+    reimplementing USB scanning (D-04)."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        diagnose()
+    lines = buf.getvalue().splitlines()
+    return [("", line) for line in lines if line.strip()]
+
+
+def _classify_error(exc: Exception) -> tuple[str, list[str]]:
+    """Map an exception to an S-ERR (heading, body_lines) pair, reusing the
+    same string-matching taxonomy as spr_tool.cli._handle_usb_error rather than
+    inventing new error categories (08-UI-SPEC.md Screen-by-Screen Copy)."""
+    msg = str(exc).lower()
+    if "not found" in msg or "not detected" in msg:
+        return "Radio Not Found", ["Check USB cable and", "power, then retry."]
+    if "permission" in msg or "errno 13" in msg:
+        return "Radio Access Error", ["USB permission or", "driver issue. See", "deploy docs."]
+    if "busy" in msg or "errno 16" in msg:
+        return "Radio Busy", ["Another process may", "be using the radio", "USB port."]
+    return "Radio Error", [str(exc)[:24], str(exc)[24:48]]
+
+
+class PiApp:
+    STATE_HOME = "S0"
+    STATE_UPLOAD_CONFIRM = "S1"
+    STATE_NO_FIRMWARE = "S1_EMPTY"
+    STATE_UPLOAD_PROGRESS = "S2"
+    STATE_UPLOAD_RESULT = "S3"
+    STATE_RADIO_INFO = "S4"
+    STATE_DIAGNOSTICS = "S5"
+    STATE_ERROR = "S_ERR"
+
+    def __init__(self, radio: SPRRadio, buttons: PiButtons, device):
+        self.radio = radio
+        self.buttons = buttons
+        self.device = device
+        self.state = self.STATE_HOME
+        self.menu_index = 0
+        self.info_heading = "Radio Info"
+        self.info_fields: list[tuple[str, str]] = []
+        self.info_scroll = 0
+        self.error_heading = ""
+        self.error_body: list[str] = []
+        self.error_return_state = self.STATE_HOME
+        # Upload-flow state, wired by 08-06-PLAN.md:
+        self.pending_firmware_path = None
+        self.pending_serial = None
+        self.pending_info = None
+        self.result_heading = ""
+        self.result_body: list[str] = []
+        self.result_variant = "success"
+
+    def run(self) -> None:
+        """Main appliance loop (systemd ExecStart target, D-10). Renders the
+        current screen, waits for the next input event, dispatches to the
+        matching handler, loops until the process is killed."""
+        while True:
+            self._render()
+            self._step()
+
+    def _radio_connected(self) -> bool:
+        try:
+            self.radio.find_radio()
+            return True
+        except RuntimeError:
+            return False
+
+    def _render(self) -> None:
+        if self.state == self.STATE_HOME:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_home_menu(
+                    d, self._radio_connected(), self.menu_index
+                ),
+            )
+        elif self.state in (self.STATE_RADIO_INFO, self.STATE_DIAGNOSTICS):
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_field_list(
+                    d, self.info_heading, self.info_fields, self.info_scroll
+                ),
+            )
+        elif self.state == self.STATE_ERROR:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_error(
+                    d, self.error_heading, self.error_body
+                ),
+            )
+        elif self.state in (
+            self.STATE_UPLOAD_CONFIRM,
+            self.STATE_NO_FIRMWARE,
+            self.STATE_UPLOAD_PROGRESS,
+            self.STATE_UPLOAD_RESULT,
+        ):
+            raise NotImplementedError(
+                f"_render: state {self.state!r} implemented in 08-06-PLAN.md"
+            )
+        else:
+            raise NotImplementedError(f"_render: unhandled state {self.state!r}")
+
+    def _step(self) -> None:
+        if self.state == self.STATE_HOME:
+            self._handle_home_input()
+        elif self.state in (self.STATE_RADIO_INFO, self.STATE_DIAGNOSTICS):
+            self._handle_scrollable_input()
+        elif self.state == self.STATE_ERROR:
+            self._handle_error_input()
+        elif self.state in (
+            self.STATE_UPLOAD_CONFIRM,
+            self.STATE_NO_FIRMWARE,
+            self.STATE_UPLOAD_PROGRESS,
+            self.STATE_UPLOAD_RESULT,
+        ):
+            raise NotImplementedError(
+                f"_step: state {self.state!r} implemented in 08-06-PLAN.md"
+            )
+        else:
+            raise NotImplementedError(f"_step: unhandled state {self.state!r}")
+
+    def _handle_home_input(self) -> None:
+        pressed = self._poll_nav_input()
+        if pressed == "down":
+            self.menu_index = (self.menu_index + 1) % len(pi_display.HOME_MENU_ITEMS)
+        elif pressed == "up":
+            self.menu_index = (self.menu_index - 1) % len(pi_display.HOME_MENU_ITEMS)
+        elif pressed == "a":
+            if self.menu_index == 0:
+                self._enter_upload()
+            elif self.menu_index == 1:
+                self._enter_radio_info()
+            elif self.menu_index == 2:
+                self._enter_diagnostics()
+
+    def _poll_nav_input(self) -> str | None:
+        """Single-shot poll (checked once per _step() call, not blocking) for
+        D-pad Up/Down or button A — button B has no Home-screen action. Returns
+        one of 'up', 'down', 'a', or None."""
+        import time
+
+        if self.buttons.dpad_up.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "up"
+        if self.buttons.dpad_down.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "down"
+        if self.buttons.button_a.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "a"
+        return None
+
+    def _enter_error(self, exc: Exception, return_state: str) -> None:
+        heading, body = _classify_error(exc)
+        self.error_heading = heading
+        self.error_body = body
+        self.error_return_state = return_state
+        self.state = self.STATE_ERROR
+
+    def _handle_error_input(self) -> None:
+        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+            self.state = self.error_return_state
+
+    def _enter_upload(self) -> None:
+        """Stub — full S1/S1-empty/S2/S3 upload flow implemented in
+        08-06-PLAN.md."""
+        raise NotImplementedError("_enter_upload implemented in 08-06-PLAN.md")
+
+    def _enter_radio_info(self) -> None:
+        try:
+            info = self.radio.connect()
+        except Exception as e:
+            self._enter_error(e, return_state=self.STATE_HOME)
+            return
+        finally:
+            self.radio.close()
+        self.info_heading = "Radio Info"
+        self.info_fields = _build_info_fields(info)
+        self.info_scroll = 0
+        self.state = self.STATE_RADIO_INFO
+
+    def _enter_diagnostics(self) -> None:
+        self.info_heading = "Diagnostics"
+        self.info_fields = _build_diagnostics_fields()
+        self.info_scroll = 0
+        self.state = self.STATE_DIAGNOSTICS
+
+    def _handle_scrollable_input(self) -> None:
+        pressed = self._poll_nav_input_with_b()
+        if pressed == "down":
+            self.info_scroll = min(
+                self.info_scroll + 1, max(0, len(self.info_fields) - 1)
+            )
+        elif pressed == "up":
+            self.info_scroll = max(self.info_scroll - 1, 0)
+        elif pressed == "b":
+            self.state = self.STATE_HOME
+
+    def _poll_nav_input_with_b(self) -> str | None:
+        import time
+
+        if self.buttons.dpad_up.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "up"
+        if self.buttons.dpad_down.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "down"
+        if self.buttons.button_b.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "b"
+        return None
+
+
+def main() -> int:
+    """Console-script entry point (spr-tool-pi). Constructs dependencies,
+    runs the appliance loop, and always releases GPIO/USB resources on exit."""
+    radio = SPRRadio()
+    buttons = PiButtons()
+    device = pi_display.create_device()
+    app = PiApp(radio, buttons, device)
+    try:
+        app.run()
+    finally:
+        buttons.close()
+        radio.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

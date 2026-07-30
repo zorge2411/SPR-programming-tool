@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: milestone
 status: In progress
-last_updated: "2026-07-30T08:38:48Z"
+last_updated: "2026-07-30T12:59:04Z"
 progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 30
-  completed_plans: 27
+  completed_plans: 28
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02, 08-03, 08-04 executed)
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02, 08-03, 08-04, 08-05 executed)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02, 08-03, 08-04 complete (4/7)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02, 08-03, 08-04, 08-05 complete (5/7)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (Wave 2 complete: PiButtons D-05 physical-confirm gate; pi_display.py Pillow rendering layer for all 8 screens)
+- **Last Updated**: 2026-07-30 (Wave 3 complete: PiApp state machine core — Home Menu/Radio Info/Diagnostics/Error Overlay + spr-tool-pi entry point)
 
 ## Key Decisions
 
@@ -74,6 +74,9 @@ progress:
 37. **Shared _draw_heading_bar/_draw_footer_hint/_draw_body_lines helpers (08-04)**: Internal implementation detail factoring out title-bar/footer/body-copy layout math repeated across 8 render_* functions; not part of the plan's fixed public export list.
 38. **render_field_list row count computed from layout constants (08-04)**: `(DISPLAY_HEIGHT - CONTENT_TOP - SAFE_MARGIN) // row_height` instead of a hardcoded max-rows value, so it stays correct if typography constants change.
 39. **Lazy luma import only inside create_device() (08-04)**: pi_display.py has no top-level `import luma` — grep-confirmed and test-guarded via `sys.modules` inspection, so the module imports cleanly on hosts without SPI/luma.lcd hardware (this Windows dev machine included).
+40. **_build_info_fields surfaces only the 42 curated _DETAIL_CATEGORIES fields (08-05)**: serial_num deliberately excluded from Radio Info screen data — not part of CLI `--info --detailed`'s 7-category/42-field mapping, so `pi_ui.py` reuses that exact mapping unmodified rather than adding new fields.
+41. **_enter_radio_info() always closes radio connection in finally (08-05)**: Radio Info screen only needs a snapshot of connect()'s return dict, not a held-open connection, while the technician reads the scrollable field list.
+42. **PiApp run()/_render()/_step() dispatch skeleton as 08-06 contract (08-05)**: S1/S1-empty/S2/S3 left as explicit NotImplementedError stubs; 08-06-PLAN.md extends this same class rather than inventing new wiring.
 
 ## Critical Path
 
@@ -134,12 +137,13 @@ progress:
 | 08 | 02 | 540 | 2/2 | 3 |
 | 08 | 03 | 180 | 2/2 | 2 |
 | 08 | 04 | 300 | 3/3 | 2 |
+| 08 | 05 | 900 | 3/3 | 3 |
 
 ## Session Info
 
-- **Stopped at**: Wave 2 complete (08-03, 08-04)
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-05-PLAN.md`
-- **Test status**: 144 tests passing, 2 skipped (Windows symlink-privilege accommodation)
+- **Stopped at**: Wave 3 complete (08-05)
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-06-PLAN.md`
+- **Test status**: 158 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
 
 ## Next Steps
@@ -154,4 +158,5 @@ progress:
 8. ~~Execute 08-02-PLAN.md (Shared pi_config.py constants + active-firmware pointer resolution)~~ DONE
 9. ~~Execute 08-03-PLAN.md (PiButtons GPIO wrapper + D-05 physical-confirm gate)~~ DONE
 10. ~~Execute 08-04-PLAN.md (pi_display.py screen rendering per 08-UI-SPEC.md, all 8 screens)~~ DONE
-11. **NEXT**: Execute 08-05-PLAN.md — PiApp state machine core (Home Menu, Radio Info, Diagnostics, Error Overlay + entry point)
+11. ~~Execute 08-05-PLAN.md (PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + entry point)~~ DONE
+12. **NEXT**: Execute 08-06-PLAN.md — Upload flow: Confirm/No-Firmware/Progress/Result screens (D-05 gate wired end-to-end)
