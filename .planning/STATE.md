@@ -23,14 +23,15 @@ progress:
 - v1.0 shipped 2026-06-09 (Phases 1-6, tagged, archived to .planning/milestones/).
 - Phase 7 added and completed (v1.1): Upload Success Details — frequency shown in upload success message.
 - Phase 8 added via /gsd:add-phase (2026-06-09): Raspberry Pi Zero Deployment — deploy spr-tool to a Pi Zero at 192.168.68.117 with LCD + physical buttons, via SSH/SCP. Scope is draft-only; many open questions (LCD driver, GPIO pinout, single USB-OTG port contention with radio, headless service story) — needs `/gsd:discuss-phase 8` before planning.
+- Phase 8 discussed 2026-07-30: confirmed original Pi Zero v1.3 (not Zero 2W) with a 1.54" resistive touchscreen + physical D-pad/action-button HAT (product link in 08-CONTEXT.md). Locked as a **standalone appliance** — touchscreen/buttons drive Upload + Info/Diagnostics, physical-button confirm (not touch, to avoid accidental taps), small fixed firmware-file set with a config pointer (no on-device browsing), SSH/SCP-only delivery, repeatable deploy script, systemd autostart on boot. Flagged risk: `libusb` PyPI wheel may not ship an armv6l/armhf build — may need system `apt` libusb instead (research item, see 08-CONTEXT.md canonical_refs).
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — added, not yet discussed/planned
-- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 added)
-- **Progress**: Phases 1-7 complete; Phase 8 scoped as draft in ROADMAP.md, no plans yet
+- **Phase**: 08-raspberry-pi-deployment — context gathered (ready for planning)
+- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 context captured)
+- **Progress**: Phases 1-7 complete; Phase 8 CONTEXT.md written, no plans yet
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-06-09 (Phase 8 added — Raspberry Pi Zero deployment)
+- **Last Updated**: 2026-07-30 (Phase 8 discuss-phase session completed; 08-CONTEXT.md + 08-DISCUSSION-LOG.md created)
 
 ## Key Decisions
 
@@ -121,9 +122,10 @@ progress:
 
 ## Session Info
 
-- **Completed**: Gap-closure plans 05-04 (battery nesting) and 05-05 (GPS attributes) in parallel
-- **Test status**: 123 tests passing (up from 120 after gap fixes)
-- **Last session**: 2026-06-09T10:09:34Z
+- **Stopped at**: Phase 8 context gathered
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-CONTEXT.md`
+- **Test status**: 125 tests passing
+- **Last session**: 2026-07-30
 
 ## Next Steps
 
@@ -132,6 +134,7 @@ progress:
 3. ~~Plan + execute Phase 6 (Testing & Documentation)~~ DONE
 4. ~~Ship v1.0 milestone (tagged, archived, pushed to GitHub)~~ DONE
 5. ~~Add + execute Phase 7 (Upload Success Details — frequency in success message)~~ DONE
-6. **NEXT**: Discuss then plan Phase 8 (Raspberry Pi Zero Deployment)
+6. ~~Discuss Phase 8 (Raspberry Pi Zero Deployment) — hardware, operating model, firmware delivery, deployment/autostart all decided~~ DONE
+7. **NEXT**: Plan Phase 8 — `/gsd:plan-phase 8`
    - `/gsd:discuss-phase 8` — resolve open questions (LCD/button hardware, GPIO pinout, USB-OTG port contention, headless service story, SSH auth)
    - `/gsd:plan-phase 8` — once context is gathered, create research → planning → execution roadmap
