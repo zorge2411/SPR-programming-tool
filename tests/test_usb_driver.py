@@ -2,10 +2,12 @@ import io
 import os
 import pytest
 import struct
+import sys
 import tempfile
 import unittest.mock
 import warnings
 import usb.core
+import usb.backend.libusb1
 from spr_tool.usb_driver import SPRRadio, is_compound_ack
 from spr_tool import protocol
 
@@ -1014,3 +1016,48 @@ def test_ep_read_handles_disconnection(mock_radio):
     with pytest.raises(RuntimeError) as exc:
         radio._ep_read("TEST", 1000)
     assert "disconnected" in str(exc.value).lower()
+
+
+# ---------------------------------------------------------------------------
+# 08-01 Task 2: platform-conditional libusb backend selection
+# ---------------------------------------------------------------------------
+
+def test_backend_selection_linux(monkeypatch):
+    """Linux must use pyusb's default backend discovery — no find_library override,
+    so the broken `libusb` PyPI armv6l binary path is never touched (Pitfall 1)."""
+    captured = {}
+
+    def fake_get_backend(find_library=None):
+        captured["find_library"] = find_library
+        return "fake-linux-backend"
+
+    monkeypatch.setattr(usb.backend.libusb1, "get_backend", fake_get_backend)
+    from spr_tool.usb_driver import _select_libusb_backend
+
+    backend = _select_libusb_backend(system="Linux")
+
+    assert backend == "fake-linux-backend"
+    assert captured["find_library"] is None
+
+
+def test_backend_selection_windows(monkeypatch):
+    """Windows must keep using the libusb wheel's bundled DLL path (unchanged)."""
+    captured = {}
+
+    def fake_get_backend(find_library=None):
+        captured["find_library"] = find_library
+        return "fake-windows-backend"
+
+    monkeypatch.setattr(usb.backend.libusb1, "get_backend", fake_get_backend)
+
+    fake_libusb_module = unittest.mock.MagicMock()
+    fake_libusb_module.dll._name = "libusb-1.0.dll"
+    monkeypatch.setitem(sys.modules, "libusb", fake_libusb_module)
+
+    from spr_tool.usb_driver import _select_libusb_backend
+
+    backend = _select_libusb_backend(system="Windows")
+
+    assert backend == "fake-windows-backend"
+    assert captured["find_library"] is not None
+    assert captured["find_library"](None) == "libusb-1.0.dll"
