@@ -8,7 +8,7 @@ progress:
   total_phases: 8
   completed_phases: 7
   total_plans: 30
-  completed_plans: 24
+  completed_plans: 25
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned, 08-01 executed)
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01, 08-02 executed)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 complete (1/7)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01, 08-02 complete (2/7)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (08-01-PLAN.md executed: platform-conditional libusb backend fix + pi optional-dependency group)
+- **Last Updated**: 2026-07-30 (Wave 1 complete: platform-conditional libusb backend fix + pi optional-dependency group; pi_config.py + pi_firmware_pointer.py + tests)
 
 ## Key Decisions
 
@@ -66,6 +66,9 @@ progress:
 29. **_select_libusb_backend(system=None) helper (08-01)**: Windows branch keeps the `libusb` PyPI wheel's bundled DLL (find_library override, imported only inside that branch); Linux/default branch calls `usb.backend.libusb1.get_backend()` with no override, letting pyusb's own `ctypes.util.find_library("usb-1.0")` discover the apt-installed system `libusb-1.0-0` — fixes the armv6l ImportError on Pi Zero (08-RESEARCH.md Pitfall 1) without touching Windows behavior.
 30. **usb_diagnostics.py imports _LIBUSB1_BACKEND from usb_driver.py (08-01)**: Removes a previously duplicated, independently-drifting copy of Windows-only backend construction — single source of truth.
 31. **pi extra scoped to gpiozero + luma.lcd only (08-01)**: spidev/Pillow/numpy deliberately excluded from pyproject.toml's `pi` optional-dependency group — those must be installed via apt on the Pi per 08-RESEARCH.md Pitfall 3 (piwheels/PyPI risk on armv6l), not pulled from PyPI.
+32. **pi_config.py as single shared constants module (08-02)**: GPIO/SPI pin numbers, debounce time, and ACTIVE_FIRMWARE_POINTER path centralized in one module so pi_buttons.py (08-03), pi_display.py (08-04), and pi_ui.py (08-05/06) all import from one place; placeholder pin values documented as pending hardware-gated confirmation in 08-07.
+33. **get_active_firmware_path() read-only, no write path (08-02)**: D-07 (SSH-only firmware switching) enforced by omission — pi_firmware_pointer.py contains no function capable of writing the pointer, not a runtime guard. NoActiveFirmwareError raised for both missing pointer and broken-symlink/non-file target.
+34. **Windows-symlink-skip test accommodation (08-02)**: tests/test_pi_firmware_pointer.py wraps pointer.symlink_to() in a helper that pytest.skip()s on OSError (WinError 1314 confirmed on this dev host); missing-pointer and plain-file tests always run unconditionally. Pi/Linux target is unaffected (symlinks always work unprivileged there).
 
 ## Critical Path
 
@@ -123,12 +126,13 @@ progress:
 | 05 | 04 (gap) | 420 | 2/2 | 2 |
 | 05 | 05 (gap) | 420 | 2/2 | 2 |
 | 08 | 01 | 480 | 2/2 | 4 |
+| 08 | 02 | 540 | 2/2 | 3 |
 
 ## Session Info
 
-- **Stopped at**: Completed 08-01-PLAN.md
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-02-PLAN.md`
-- **Test status**: 127 tests passing (125 existing + 2 new backend-selection tests)
+- **Stopped at**: Wave 1 complete (08-01, 08-02)
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-03-PLAN.md`
+- **Test status**: 127 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
 
 ## Next Steps
