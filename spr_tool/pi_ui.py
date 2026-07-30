@@ -16,6 +16,7 @@ from spr_tool.pi_buttons import PiButtons
 from spr_tool.pi_firmware_pointer import NoActiveFirmwareError, get_active_firmware_path
 from spr_tool.usb_diagnostics import diagnose
 from spr_tool.usb_driver import SPRRadio
+from spr_tool.validation import validate_hcpa_file
 
 NAV_POLL_INTERVAL_S = 0.05
 
@@ -127,14 +128,23 @@ class PiApp:
                     d, self.error_heading, self.error_body
                 ),
             )
-        elif self.state in (
-            self.STATE_UPLOAD_CONFIRM,
-            self.STATE_NO_FIRMWARE,
-            self.STATE_UPLOAD_PROGRESS,
-            self.STATE_UPLOAD_RESULT,
-        ):
+        elif self.state == self.STATE_UPLOAD_CONFIRM:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_upload_confirm(
+                    d,
+                    self.pending_firmware_path.name,
+                    self.pending_firmware_path.stat().st_size,
+                    self.pending_serial,
+                ),
+            )
+        elif self.state == self.STATE_NO_FIRMWARE:
+            pi_display.render_frame(
+                self.device, lambda d: pi_display.render_no_firmware(d)
+            )
+        elif self.state in (self.STATE_UPLOAD_PROGRESS, self.STATE_UPLOAD_RESULT):
             raise NotImplementedError(
-                f"_render: state {self.state!r} implemented in 08-06-PLAN.md"
+                f"_render: state {self.state!r} implemented later in 08-06-PLAN.md Task 2"
             )
         else:
             raise NotImplementedError(f"_render: unhandled state {self.state!r}")
@@ -146,14 +156,13 @@ class PiApp:
             self._handle_scrollable_input()
         elif self.state == self.STATE_ERROR:
             self._handle_error_input()
-        elif self.state in (
-            self.STATE_UPLOAD_CONFIRM,
-            self.STATE_NO_FIRMWARE,
-            self.STATE_UPLOAD_PROGRESS,
-            self.STATE_UPLOAD_RESULT,
-        ):
+        elif self.state == self.STATE_UPLOAD_CONFIRM:
+            self._handle_upload_confirm_input()
+        elif self.state == self.STATE_NO_FIRMWARE:
+            self._handle_no_firmware_input()
+        elif self.state in (self.STATE_UPLOAD_PROGRESS, self.STATE_UPLOAD_RESULT):
             raise NotImplementedError(
-                f"_step: state {self.state!r} implemented in 08-06-PLAN.md"
+                f"_step: state {self.state!r} implemented later in 08-06-PLAN.md Task 2"
             )
         else:
             raise NotImplementedError(f"_step: unhandled state {self.state!r}")
@@ -201,9 +210,46 @@ class PiApp:
             self.state = self.error_return_state
 
     def _enter_upload(self) -> None:
-        """Stub — full S1/S1-empty/S2/S3 upload flow implemented in
-        08-06-PLAN.md."""
-        raise NotImplementedError("_enter_upload implemented in 08-06-PLAN.md")
+        try:
+            path = get_active_firmware_path()
+        except NoActiveFirmwareError:
+            self.state = self.STATE_NO_FIRMWARE
+            return
+
+        result = validate_hcpa_file(str(path))
+        if not result.ok:
+            self.error_heading = "Firmware Invalid"
+            self.error_body = [f"Active file failed", f"validation: {result.reason}"]
+            self.error_return_state = self.STATE_HOME
+            self.state = self.STATE_ERROR
+            return
+
+        try:
+            info = self.radio.connect()
+        except Exception as e:
+            self._enter_error(e, return_state=self.STATE_HOME)
+            return
+
+        self.pending_firmware_path = path
+        self.pending_info = info
+        self.pending_serial = info["serial_num"]
+        self.state = self.STATE_UPLOAD_CONFIRM
+
+    def _handle_upload_confirm_input(self) -> None:
+        # D-05 hard gate: this is the ONLY call site for wait_for_confirm(), and
+        # wait_for_confirm() is the ONLY method that can produce a True result
+        # from a physical button. No touch handler exists anywhere in this class.
+        confirmed = self.buttons.wait_for_confirm(timeout=None)
+        if confirmed:
+            self.state = self.STATE_UPLOAD_PROGRESS
+            self._run_upload()
+        else:
+            self.radio.close()
+            self.state = self.STATE_HOME
+
+    def _handle_no_firmware_input(self) -> None:
+        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+            self.state = self.STATE_HOME
 
     def _enter_radio_info(self) -> None:
         try:
