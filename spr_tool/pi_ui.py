@@ -254,9 +254,9 @@ class PiApp:
         self.state = self.STATE_UPLOAD_CONFIRM
 
     def _handle_upload_confirm_input(self) -> None:
-        # D-05 hard gate: this is the ONLY call site for wait_for_confirm(), and
-        # wait_for_confirm() is the ONLY method that can produce a True result
-        # from a physical button. No touch handler exists anywhere in this class.
+        # D-05 hard gate: this is the ONLY call site for the PiButtons physical
+        # confirm-blocking method below. No touch handler exists anywhere in
+        # this class, so a True result can only ever come from button A.
         confirmed = self.buttons.wait_for_confirm(timeout=None)
         if confirmed:
             self.state = self.STATE_UPLOAD_PROGRESS
