@@ -7,7 +7,7 @@ gpiozero — so it is fully unit-testable on any machine with Pillow installed.
 Only create_device() and render_frame() touch real hardware, and only when
 actually called (lazy import, never at module import time).
 """
-from PIL import ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 from spr_tool import pi_config
 
@@ -221,3 +221,53 @@ def render_progress(draw, pct: int, sent: int, total: int, serial: str) -> None:
     draw.text((SAFE_MARGIN, y), f"{sent}/{total} bytes", font=label_font, fill=COLOR_TEXT_MUTED)
     y += LABEL_LINE_HEIGHT
     draw.text((SAFE_MARGIN, y), f"-> radio {serial}", font=label_font, fill=COLOR_TEXT_MUTED)
+
+
+def render_result(draw, heading: str, body_lines: list[str], variant: str) -> None:
+    """S3 — Upload Result (success / verify-fail / upload-fail variants).
+    variant='success' -> COLOR_SUCCESS heading; variant='error' -> COLOR_ERROR
+    heading. Footer hint 'Press any button to continue' always rendered."""
+    color = COLOR_SUCCESS if variant == "success" else COLOR_ERROR
+    _draw_heading_bar(draw, heading, color=color)
+    _draw_body_lines(draw, body_lines, CONTENT_TOP, color=COLOR_TEXT)
+    _draw_footer_hint(draw, [("Press any button to continue", COLOR_TEXT_MUTED)])
+
+
+def render_field_list(
+    draw, heading: str, fields: list[tuple[str, str]], scroll_offset: int = 0
+) -> None:
+    """S4 Radio Info / S5 Diagnostics — shared scrollable field-list renderer.
+    ~9 visible rows at Body size (14px), label in COLOR_TEXT_MUTED, value in
+    COLOR_TEXT, starting at fields[scroll_offset]."""
+    _draw_heading_bar(draw, heading)
+    body_font = _font(SIZE_BODY)
+    row_height = BODY_LINE_HEIGHT
+    max_rows = max(1, (pi_config.DISPLAY_HEIGHT - CONTENT_TOP - SAFE_MARGIN) // row_height)
+    visible = fields[scroll_offset:scroll_offset + max_rows]
+
+    y = CONTENT_TOP
+    for label, value in visible:
+        label_text = f"{label}:"
+        draw.text((SAFE_MARGIN, y), label_text, font=body_font, fill=COLOR_TEXT_MUTED)
+        label_w = _text_width(draw, label_text + " ", body_font)
+        draw.text((SAFE_MARGIN + label_w, y), value, font=body_font, fill=COLOR_TEXT)
+        y += row_height
+
+
+def render_error(draw, heading: str, body_lines: list[str]) -> None:
+    """S-ERR — Error Overlay (Radio Not Found / Access Error / Busy variants).
+    Heading always COLOR_ERROR; body always COLOR_TEXT."""
+    _draw_heading_bar(draw, heading, color=COLOR_ERROR)
+    _draw_body_lines(draw, body_lines, CONTENT_TOP, color=COLOR_TEXT)
+
+
+def render_frame(device, draw_callback) -> None:
+    """Build a fresh COLOR_BG-filled canvas, run draw_callback(draw) on it, push
+    to the real hardware device. HARDWARE ONLY when `device` is real; tests pass
+    a fake device object exposing display(image)."""
+    image = Image.new(
+        "RGB", (pi_config.DISPLAY_WIDTH, pi_config.DISPLAY_HEIGHT), COLOR_BG
+    )
+    draw = ImageDraw.Draw(image)
+    draw_callback(draw)
+    device.display(image)
