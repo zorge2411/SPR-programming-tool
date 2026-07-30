@@ -205,6 +205,50 @@ class PiApp:
         08-06-PLAN.md."""
         raise NotImplementedError("_enter_upload implemented in 08-06-PLAN.md")
 
+    def _enter_radio_info(self) -> None:
+        try:
+            info = self.radio.connect()
+        except Exception as e:
+            self._enter_error(e, return_state=self.STATE_HOME)
+            return
+        finally:
+            self.radio.close()
+        self.info_heading = "Radio Info"
+        self.info_fields = _build_info_fields(info)
+        self.info_scroll = 0
+        self.state = self.STATE_RADIO_INFO
+
+    def _enter_diagnostics(self) -> None:
+        self.info_heading = "Diagnostics"
+        self.info_fields = _build_diagnostics_fields()
+        self.info_scroll = 0
+        self.state = self.STATE_DIAGNOSTICS
+
+    def _handle_scrollable_input(self) -> None:
+        pressed = self._poll_nav_input_with_b()
+        if pressed == "down":
+            self.info_scroll = min(
+                self.info_scroll + 1, max(0, len(self.info_fields) - 1)
+            )
+        elif pressed == "up":
+            self.info_scroll = max(self.info_scroll - 1, 0)
+        elif pressed == "b":
+            self.state = self.STATE_HOME
+
+    def _poll_nav_input_with_b(self) -> str | None:
+        import time
+
+        if self.buttons.dpad_up.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "up"
+        if self.buttons.dpad_down.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "down"
+        if self.buttons.button_b.is_pressed:
+            time.sleep(NAV_POLL_INTERVAL_S)
+            return "b"
+        return None
+
 
 def main() -> int:
     """Console-script entry point (spr-tool-pi). Constructs dependencies,
