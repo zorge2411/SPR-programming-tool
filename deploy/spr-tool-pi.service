@@ -4,10 +4,10 @@ After=multi-user.target
 
 [Service]
 Type=simple
-User=pi
-Group=pi
+User=peter
+Group=peter
 SupplementaryGroups=spi gpio
-ExecStart=/home/pi/spr-tool-venv/bin/spr-tool-pi
+ExecStart=/home/peter/spr-tool-venv/bin/spr-tool-pi
 Restart=on-failure
 RestartSec=2
 

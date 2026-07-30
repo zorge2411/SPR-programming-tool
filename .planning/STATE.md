@@ -27,11 +27,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01 through 08-06 executed; 08-07 Task 1/3 done, paused at Task 2 checkpoint)
+- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01 through 08-06 executed; 08-07 Tasks 1-2/3 done, paused at Task 3 checkpoint)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 through 08-06 complete (6/7); 08-07 in progress — Task 1 (deploy.sh + systemd unit) committed, blocked on Task 2 (checkpoint:human-action — SSH key-based auth to pi@192.168.68.117)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 through 08-06 complete (6/7); 08-07 in progress — Task 1 (deploy.sh + systemd unit) and Task 2 (SSH key auth) done, blocked on Task 3 (checkpoint:human-verify — physical hardware bring-up)
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (08-07 Task 1 complete: deploy/deploy.sh + deploy/spr-tool-pi.service written and committed; paused at Task 2 human-action checkpoint — awaiting user to establish SSH access to the Pi)
+- **Last Updated**: 2026-07-30 (08-07 Task 2 complete: SSH key-based auth confirmed to `peter@192.168.68.117` — remote username is `peter`, not the plan's assumed `pi`; deploy.sh/systemd unit corrected to match real remote user, paths, and primary group; paused at Task 3 human-verify checkpoint — awaiting physical hardware bring-up)
 
 ## Key Decisions
 
@@ -81,6 +81,7 @@ progress:
 44. **radio.close() called in every _run_upload() outcome branch (08-06)**: mid-stream failure, verify failure, and success all close the radio connection before transitioning to STATE_UPLOAD_RESULT, so the S3 result screen is never shown with a connection left open.
 45. **S2 _step() is a no-op (08-06)**: _run_upload() already executes synchronously inside _handle_upload_confirm_input() and transitions state before _step() is next called for STATE_UPLOAD_PROGRESS, matching the CLI's own blocking send_file() behavior (no threading introduced).
 46. **.gitattributes forcing LF for *.sh and the systemd unit (08-07)**: This repo has `core.autocrlf=true` with no prior `.gitattributes`; without an override, `deploy/deploy.sh` would check out with CRLF line endings on this Windows dev host, corrupting its shebang and breaking local execution. Added `*.sh text eol=lf` and an explicit rule for `deploy/spr-tool-pi.service`.
+47. **Remote user is `peter`, not `pi` (08-07)**: The plan's research assumed the Pi Zero's default username (`pi`); the actual deployed unit uses a custom account `peter` (uid/gid 1000, already a member of `spi`/`gpio`, home `/home/peter`). Updated `deploy/deploy.sh`'s `PI_HOST`/`REMOTE_DIR`/`VENV_DIR` defaults and `deploy/spr-tool-pi.service`'s `User=`/`Group=`/`ExecStart=` to match; the groups-idempotency step now uses `$(whoami)` on the remote side instead of hardcoding a username, so the script isn't tied to either assumption going forward.
 
 ## Critical Path
 
@@ -146,7 +147,7 @@ progress:
 
 ## Session Info
 
-- **Stopped at**: 08-07 Task 2 checkpoint (human-action — SSH key-based auth to pi@192.168.68.117 needed before deploy.sh can be safely run)
+- **Stopped at**: 08-07 Task 3 checkpoint (human-verify — physical hardware bring-up: pins, display, live deploy, radio smoke test, boot test)
 - **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md`
 - **Test status**: 163 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-30
@@ -166,4 +167,5 @@ progress:
 11. ~~Execute 08-05-PLAN.md (PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + entry point)~~ DONE
 12. ~~Execute 08-06-PLAN.md (Upload flow: Confirm/No-Firmware/Progress/Result screens, D-05 gate wired end-to-end)~~ DONE
 13. ~~Execute 08-07-PLAN.md Task 1 (deploy/deploy.sh + deploy/spr-tool-pi.service)~~ DONE
-14. **NEXT**: 08-07 Task 2 checkpoint (human-action) — user must establish SSH key-based auth to `pi@192.168.68.117` (see checkpoint report), then Claude verifies with `ssh -o BatchMode=yes -o ConnectTimeout=5 pi@192.168.68.117 "echo ok"` before proceeding to Task 3 (hardware bring-up, human-verify checkpoint)
+14. ~~08-07 Task 2 checkpoint (human-action) — SSH key-based auth to the Pi~~ DONE (confirmed `peter@192.168.68.117`, batch-mode SSH verified working; deploy.sh/systemd unit corrected for the real username)
+15. **NEXT**: 08-07 Task 3 checkpoint (human-verify) — physical hardware bring-up: confirm real GPIO pin numbers in `spr_tool/pi_config.py`, run `./deploy/deploy.sh` twice (idempotency), confirm display/D-pad, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test

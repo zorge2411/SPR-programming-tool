@@ -4,12 +4,12 @@
 # the package is always reinstalled editable, and the service is always restarted.
 #
 # Usage: ./deploy/deploy.sh
-# Override target with: SPR_PI_HOST=pi@192.168.68.117 ./deploy/deploy.sh
+# Override target with: SPR_PI_HOST=peter@192.168.68.117 ./deploy/deploy.sh
 set -euo pipefail
 
-PI_HOST="${SPR_PI_HOST:-pi@192.168.68.117}"
-REMOTE_DIR="${SPR_PI_REMOTE_DIR:-/home/pi/spr-tool}"
-VENV_DIR="${SPR_PI_VENV_DIR:-/home/pi/spr-tool-venv}"
+PI_HOST="${SPR_PI_HOST:-peter@192.168.68.117}"
+REMOTE_DIR="${SPR_PI_REMOTE_DIR:-/home/peter/spr-tool}"
+VENV_DIR="${SPR_PI_VENV_DIR:-/home/peter/spr-tool-venv}"
 SERVICE_NAME="spr-tool-pi"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -32,8 +32,8 @@ ssh "$PI_HOST" "sudo apt update && sudo apt install -y \
     python3-venv python3-pip python3-spidev python3-numpy python3-pil \
     python3-gpiozero libusb-1.0-0 libusb-1.0-0-dev fonts-dejavu-core"
 
-echo "==> [4/6] Ensuring pi user is in spi/gpio groups (idempotent) ..."
-ssh "$PI_HOST" "sudo usermod -aG spi,gpio pi"
+echo "==> [4/6] Ensuring remote user is in spi/gpio groups (idempotent) ..."
+ssh "$PI_HOST" 'sudo usermod -aG spi,gpio "$(whoami)"'
 
 echo "==> [5/6] Creating venv (idempotent, --system-site-packages) and installing spr_tool[pi] ..."
 ssh "$PI_HOST" "python3 -m venv --system-site-packages $VENV_DIR && \
