@@ -2,8 +2,9 @@
 
 import usb.core
 import usb.backend.libusb1
-import libusb
 import logging
+
+from spr_tool.usb_driver import _LIBUSB1_BACKEND
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger("spr_tool.usb_diagnostics")
@@ -11,10 +12,10 @@ logger = logging.getLogger("spr_tool.usb_diagnostics")
 def diagnose():
     """Run diagnostics on USB device discovery."""
     print("=== SPR 7800S USB Diagnostics ===\n")
-    
+
     # Step 1: Check libusb backend
     print("1. Checking libusb backend...")
-    backend = usb.backend.libusb1.get_backend(find_library=lambda _: libusb.dll._name)
+    backend = _LIBUSB1_BACKEND
     if backend:
         print("   [OK] libusb backend initialized")
     else:
