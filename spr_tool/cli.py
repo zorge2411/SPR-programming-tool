@@ -469,8 +469,10 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
                 "WARNING: --skip-verify set; the upload was NOT verified against the radio.",
                 file=sys.stderr,
             )
+            frequency = info.get("frequency")
+            freq_str = f"{frequency / 1_000_000:.1f} MHz" if frequency else "unavailable"
             print(
-                f"Upload complete (unverified): {filename} ({total} bytes) -> radio {serial}."
+                f"Upload complete (unverified): {filename} ({total} bytes) -> radio {serial} @ {freq_str}."
             )
 
             # Record skipped upload (--skip-verify)
@@ -545,8 +547,10 @@ def _run_upload(radio: SPRRadio, args: argparse.Namespace) -> int:
 
         # Verified success path.
         # Use ASCII-safe text for Windows cp1252 compatibility
+        frequency = info.get("frequency")
+        freq_str = f"{frequency / 1_000_000:.1f} MHz" if frequency else "unavailable"
         print(
-            f"[OK] Uploaded and verified: {filename} ({total} bytes) -> radio {serial}."
+            f"[OK] Uploaded and verified: {filename} ({total} bytes) -> radio {serial} @ {freq_str}."
         )
 
         # Record successful upload

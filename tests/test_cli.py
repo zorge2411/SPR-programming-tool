@@ -20,7 +20,8 @@ class FakeRadio:
             raise self.fail_exc or RuntimeError("Radio not found (VID=0x19a5 PID=0x0012)")
         return {
             "serial_num": "046932",
-            "control_software_version": "SPR_RELEASE_B_7_06_00"
+            "control_software_version": "SPR_RELEASE_B_7_06_00",
+            "frequency": 356000000
         }
 
     def send_file(self, file_path, on_progress=None):
@@ -198,6 +199,7 @@ def test_upload_happy_path(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "[OK] Uploaded and verified:" in captured.out
     assert "radio 046932" in captured.out
+    assert "MHz" in captured.out
     assert len(fake_instances) == 1
     assert fake_instances[0].close_called
 
@@ -323,6 +325,7 @@ def test_upload_verify_success_copy(monkeypatch, capsys):
     assert "[OK] Uploaded and verified" in captured.out
     assert "radio 046932" in captured.out
     assert "radio 46932" not in captured.out  # leading zero must survive
+    assert "MHz" in captured.out or "unavailable" in captured.out
 
 
 def test_skip_verify_warns_stderr(monkeypatch, capsys):

@@ -20,8 +20,8 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 - Graceful handling if frequency unavailable
 - Updated tests to verify frequency appears in output
 
-**Plans:** 1 plan
-- [ ] 07-01-PLAN.md — Update success message with frequency display
+**Plans:** 1/1 plan complete
+- [x] 07-01-PLAN.md — Update success message with frequency display
 
 **Acceptance**:
 - Success message shows: filename, file size, serial number, frequency
