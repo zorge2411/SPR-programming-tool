@@ -1,0 +1,15 @@
+[Unit]
+Description=SPR Tool Pi Appliance UI
+After=multi-user.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+SupplementaryGroups=spi gpio
+ExecStart=/home/pi/spr-tool-venv/bin/spr-tool-pi
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
