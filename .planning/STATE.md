@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Completion Summary
 status: Executing Phase 09
-last_updated: "2026-07-31T06:06:07.646Z"
+last_updated: "2026-07-31T06:54:23.070Z"
 progress:
-  total_phases: 3
-  completed_phases: 1
-  total_plans: 11
-  completed_plans: 7
+  total_phases: 9
+  completed_phases: 8
+  total_plans: 33
+  completed_plans: 32
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -28,14 +28,15 @@ progress:
 - Phase 9 discussed 2026-07-31: locked as one combined `scripts/test_pi_hw.py` (dev-only, not installed as a package entry point) that scans candidate GPIO pins and shows a live pin-scan readout on the LCD (reusing `pi_display.py`'s driver/drawing code) to discover the button HAT's real BCM pins — directly unblocking Phase 8's paused 08-07 Task 3 checkpoint. Phase 9 includes actually running the script against the real Pi and updating `spr_tool/pi_config.py`'s placeholder pins with confirmed values. Script is kept permanently afterward as a field diagnostic tool (see 09-CONTEXT.md).
 - Phase 9 researched 2026-07-31 (09-RESEARCH.md): recovered a concrete 13-pin BUTTON candidate list from a vendor (Spotpear) `key_test_gpiozero.py` demo script (`3, 5, 6, 16, 13, 26, 19, 21, 20, 15, 12, 14, 23`), 6 of which already match `pi_config.py`'s placeholders. Flagged a real conflict: placeholder `DISPLAY_GPIO_DC=23` collides with candidate button pin 23 — the hardware checkpoint must verify display first, then scan buttons, sequentially. DC/RST display pins remain LOW-confidence/unresolved (no vendor doc found) — must be found empirically on hardware.
 - Phase 9 UI-SPEC approved 2026-07-31 (09-UI-SPEC.md): routed through `/gsd:ui-phase` after a roadmap-keyword false-positive (matched "ui" inside "Requirements"); scope is intentionally small — one diagnostic screen reusing 100% of `pi_display.py`'s existing color/typography/spacing tokens, showing a live last-press readout + status line + up to 5 rows of confirmed button→pin history + footer. UI checker approved with one non-blocking prose fix applied (row-count text corrected from "6" to "5" to match the actual row-budget math and the `confirmed[-5:]` instruction).
+- Phase 9 executed and completed 2026-07-31 (09-01/09-02/09-03): `scripts/test_pi_hw.py` built and Wave-0-tested (09-01), run against the real Pi Zero + button HAT + LCD (09-02, hardware-verified), and its confirmed pin values written into `spr_tool/pi_config.py` with placeholder/TBD language fully removed and pin-collision guard tests added (09-03, D-08). Phase 8's 08-07 Task 3 step 1 (pin confirmation) is now satisfied — that paused checkpoint can resume.
 
 ## Current Status
 
-- **Phase**: 08-raspberry-pi-deployment — in progress (7 plans planned; 08-01 through 08-06 executed; 08-07 Tasks 1-2/3 done, paused at Task 3 checkpoint)
-- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 planned and executing)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 through 08-06 complete (6/7); 08-07 in progress — Task 1 (deploy.sh + systemd unit) and Task 2 (SSH key auth) done, blocked on Task 3 (checkpoint:human-verify — physical hardware bring-up)
+- **Phase**: 09-rpi-button-and-lcd-test-script — **COMPLETE** (3/3 plans: 09-01 script, 09-02 hardware bring-up, 09-03 pin write-back + guard tests). 08-raspberry-pi-deployment remains paused at 08-07 Task 3 checkpoint, now unblocked for its step-1 pin-confirmation requirement.
+- **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 mid-execution/paused, Phase 9 complete)
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 through 08-06 complete (6/7); 08-07 still paused at Task 3 (checkpoint:human-verify — physical hardware bring-up), Task 3 step 1 (pin confirmation) now satisfied by Phase 9; Phase 9 has 3 plans (09-01 through 09-03), all complete
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-30 (08-07 Task 2 complete: SSH key-based auth confirmed to `peter@192.168.68.117` — remote username is `peter`, not the plan's assumed `pi`; deploy.sh/systemd unit corrected to match real remote user, paths, and primary group; paused at Task 3 human-verify checkpoint — awaiting physical hardware bring-up)
+- **Last Updated**: 2026-07-31 (09-03 complete: hardware-confirmed BCM pins BUTTON_A_PIN=21/BUTTON_B_PIN=20/DPAD_UP_PIN=5/DPAD_DOWN_PIN=16/DPAD_LEFT_PIN=13/DPAD_RIGHT_PIN=6/DISPLAY_GPIO_DC=22/DISPLAY_GPIO_RST=27 written into `spr_tool/pi_config.py`; all placeholder/TBD/Open-Q1 language removed from `spr_tool/`; 3 D-08 guard tests added to `tests/test_pi_hw.py`; full suite green (177 passed, 2 skipped))
 
 ## Key Decisions
 
@@ -86,6 +87,7 @@ progress:
 45. **S2 _step() is a no-op (08-06)**: _run_upload() already executes synchronously inside _handle_upload_confirm_input() and transitions state before _step() is next called for STATE_UPLOAD_PROGRESS, matching the CLI's own blocking send_file() behavior (no threading introduced).
 46. **.gitattributes forcing LF for *.sh and the systemd unit (08-07)**: This repo has `core.autocrlf=true` with no prior `.gitattributes`; without an override, `deploy/deploy.sh` would check out with CRLF line endings on this Windows dev host, corrupting its shebang and breaking local execution. Added `*.sh text eol=lf` and an explicit rule for `deploy/spr-tool-pi.service`.
 47. **Remote user is `peter`, not `pi` (08-07)**: The plan's research assumed the Pi Zero's default username (`pi`); the actual deployed unit uses a custom account `peter` (uid/gid 1000, already a member of `spi`/`gpio`, home `/home/peter`). Updated `deploy/deploy.sh`'s `PI_HOST`/`REMOTE_DIR`/`VENV_DIR` defaults and `deploy/spr-tool-pi.service`'s `User=`/`Group=`/`ExecStart=` to match; the groups-idempotency step now uses `$(whoami)` on the remote side instead of hardcoding a username, so the script isn't tied to either assumption going forward.
+48. **DC/RST confirmed as 22/27, not the old 23/24 placeholders (09-03)**: Hardware bring-up (09-02) found the default `DC=23/RST=24` rendered backlight-on-but-blank; `--dc 22 --rst 27` was the working alternate pair (Display Check screen rendered legibly). `spr_tool/pi_config.py` was updated with the confirmed pair using the plan's "DC/RST confirmed" comment branch verbatim. D-pad Left/Right both have physical keys on this HAT (pins 13 and 6) — neither constant was set to `None`.
 
 ## Critical Path
 
@@ -148,12 +150,13 @@ progress:
 | 08 | 04 | 300 | 3/3 | 2 |
 | 08 | 05 | 900 | 3/3 | 3 |
 | 08 | 06 | 1500 | 3/3 | 2 |
+| 09 | 03 | 1320 | 2/2 | 4 |
 
 ## Session Info
 
-- **Stopped at**: Phase 9 UI-SPEC approved; ready to resume `/gsd:plan-phase 9` (planning was interrupted by the UI Design Contract Gate). Phase 8 remains separately paused at 08-07 Task 3 checkpoint (human-verify — physical hardware bring-up: pins, display, live deploy, radio smoke test, boot test).
-- **Resume file**: `.planning/phases/09-rpi-button-and-lcd-test-script/09-UI-SPEC.md` (then run `/gsd:plan-phase 9`); Phase 8's separate resume file remains `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md`
-- **Test status**: 163 tests passing, 2 skipped (Windows symlink-privilege accommodation)
+- **Stopped at**: Phase 9 (RPI button and LCD test script) is now fully executed and complete — 09-01 (script), 09-02 (hardware bring-up), 09-03 (pin write-back + guard tests) all done. Phase 8 remains separately paused at 08-07 Task 3 checkpoint (human-verify — physical hardware bring-up), but its step 1 (pin confirmation) is now satisfied; resuming that checkpoint is the next action.
+- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
+- **Test status**: 177 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-31
 
 ## Next Steps
@@ -172,8 +175,12 @@ progress:
 12. ~~Execute 08-06-PLAN.md (Upload flow: Confirm/No-Firmware/Progress/Result screens, D-05 gate wired end-to-end)~~ DONE
 13. ~~Execute 08-07-PLAN.md Task 1 (deploy/deploy.sh + deploy/spr-tool-pi.service)~~ DONE
 14. ~~08-07 Task 2 checkpoint (human-action) — SSH key-based auth to the Pi~~ DONE (confirmed `peter@192.168.68.117`, batch-mode SSH verified working; deploy.sh/systemd unit corrected for the real username)
-15. 08-07 Task 3 checkpoint (human-verify) — physical hardware bring-up: confirm real GPIO pin numbers in `spr_tool/pi_config.py`, run `./deploy/deploy.sh` twice (idempotency), confirm display/D-pad, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test — **paused**, expected to be informed/unblocked by Phase 9's pin-discovery script
+15. 08-07 Task 3 checkpoint (human-verify) — physical hardware bring-up: confirm real GPIO pin numbers in `spr_tool/pi_config.py`, run `./deploy/deploy.sh` twice (idempotency), confirm display/D-pad, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test — step 1 (pin confirmation) now satisfied by Phase 9; remaining steps still **paused**, awaiting the next hardware session
 16. ~~Discuss Phase 9 (RPI button and LCD test script) — 09-CONTEXT.md created~~ DONE
 17. ~~Research Phase 9 (09-RESEARCH.md) + Validation strategy (09-VALIDATION.md)~~ DONE
 18. ~~Generate + approve Phase 9 UI-SPEC (09-UI-SPEC.md)~~ DONE
-19. **NEXT**: `/gsd:plan-phase 9` — create PLAN.md(s) for Phase 9 (script implementation + hardware-gated pin-confirmation checkpoint)
+19. ~~Plan Phase 9 (09-01/09-02/09-03-PLAN.md created)~~ DONE
+20. ~~Execute 09-01-PLAN.md (scripts/test_pi_hw.py: candidate-pin scan, LCD readout, CLI entry point)~~ DONE
+21. ~~Execute 09-02-PLAN.md (hardware bring-up checkpoint — deploy, run probe on real Pi, confirm pins/DC-RST)~~ DONE
+22. ~~Execute 09-03-PLAN.md (write confirmed pins into `spr_tool/pi_config.py`, strip placeholder language, add D-08 guard tests)~~ DONE
+23. **NEXT**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
