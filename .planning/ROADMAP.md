@@ -92,7 +92,7 @@ Plans:
 
 Plans:
 - [x] 10-01-PLAN.md — Foundation: pi_config spare pins + BUTTON_PIN_LABELS + pi_button_map module + pi_power seam (wave 1, autonomous)
-- [ ] 10-02-PLAN.md — Deploy polkit power-off privilege install + sudoers fallback doc (wave 1, autonomous)
+- [x] 10-02-PLAN.md — Deploy polkit power-off privilege install + sudoers fallback doc (wave 1, autonomous)
 - [ ] 10-03-PLAN.md — PiButtons six-button construction + mapping-aware confirm/cancel + set_mapping/reset (wave 2, autonomous)
 - [ ] 10-04-PLAN.md — pi_display 5 new render screens + 5-item Home Menu + dynamic S1 footer (wave 2, autonomous)
 - [ ] 10-05-PLAN.md — pi_ui mapping-aware dispatch + Home routing + Power Off flow (wave 3, autonomous)

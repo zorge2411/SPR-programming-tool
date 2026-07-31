@@ -153,11 +153,11 @@ progress:
 | 08 | 06 | 1500 | 3/3 | 2 |
 | 09 | 03 | 1320 | 2/2 | 4 |
 | Phase 10 P01 | 181 | 3 tasks | 6 files |
+| Phase 10 P02 | 154 | 2 tasks | 2 files |
 
 ## Session Info
 
-- **Stopped at**: Completed 10-01-PLAN.md — spare-key pins + BUTTON_PIN_LABELS + pi_button_map + pi_power foundation modules
-- **Resume file**: `.planning/phases/10-setup-menu-key-remapping/10-02-PLAN.md`
+- **Stopped at**: Completed Wave 1 — 10-01 (foundation modules: spare pins, pi_button_map, pi_power; 203 tests) + 10-02 (polkit privilege plumbing for D-16)
 - **Also pending**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
 - **Test status**: 203 tests passing (177 + 26 new), 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-31
@@ -188,7 +188,14 @@ progress:
 22. ~~Execute 09-03-PLAN.md (write confirmed pins into `spr_tool/pi_config.py`, strip placeholder language, add D-08 guard tests)~~ DONE
 23. ~~Discuss Phase 10 (Setup menu — remappable button keys) — 10-CONTEXT.md created (D-01–D-17), Power Off menu item folded in~~ DONE (2026-07-31)
 24. ~~Generate + approve Phase 10 UI-SPEC (`/gsd:ui-phase 10`) — 10-UI-SPEC.md, checker PASS 6/6~~ DONE (2026-07-31)
+<<<<<<< HEAD
 25. ~~Plan Phase 10 — `/gsd:plan-phase 10` — 7 plans created~~ DONE (2026-07-31)
 26. ~~Execute 10-01-PLAN.md (spare-key pins + BUTTON_PIN_LABELS + pi_button_map + pi_power foundation)~~ DONE (2026-07-31)
 27. **NEXT**: Execute 10-02-PLAN.md
 28. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
+=======
+25. ~~Plan Phase 10 — `/gsd:plan-phase 10`~~ DONE (2026-07-31, 7 plans created)
+25a. ~~Execute 10-02-PLAN.md (polkit power-off privilege plumbing — deploy/polkit/ + deploy.sh)~~ DONE (2026-07-31)
+25b. **NEXT**: Continue executing Phase 10 plans (10-01 and 10-03 through 10-07)
+26. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
+>>>>>>> worktree-agent-ac2100bd836a6aac8
