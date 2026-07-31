@@ -200,6 +200,11 @@ class PiApp:
                     self.device,
                     lambda d: pi_display.render_learn_capture(d, role_upper),
                 )
+        elif self.state == self.STATE_RESET_FEEDBACK:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_reset_feedback(d),
+            )
         elif self.state == self.STATE_POWER_OFF_CONFIRM:
             confirm_label = pi_config.BUTTON_PIN_LABELS[self.buttons.confirm_pin()]
             cancel_label = pi_config.BUTTON_PIN_LABELS[self.buttons.cancel_pin()]
@@ -234,6 +239,8 @@ class PiApp:
             self._handle_setup_input()
         elif self.state == self.STATE_LEARN_CAPTURE:
             self._handle_learn_capture()
+        elif self.state == self.STATE_RESET_FEEDBACK:
+            self._handle_reset_feedback()
         elif self.state == self.STATE_POWER_OFF_CONFIRM:
             self._handle_power_off_confirm_input()
         elif self.state == self.STATE_SHUTTING_DOWN:
@@ -315,6 +322,13 @@ class PiApp:
             # D-10 conflict: re-prompt without changing state or persisting
             self.learn_conflict = (pi_config.BUTTON_PIN_LABELS[pin], other_role_name)
             # state stays STATE_LEARN_CAPTURE
+
+    def _handle_reset_feedback(self) -> None:
+        """S6b — auto-transition: render has already shown the feedback frame;
+        sleep 1.2s then return to S6 Setup Menu (10-UI-SPEC.md Device Canvas
+        auto-transition table)."""
+        time.sleep(1.2)
+        self.state = self.STATE_SETUP
 
     def _poll_nav_input(self) -> str | None:
         """Single-shot poll (checked once per _step() call, not blocking) for
