@@ -88,10 +88,16 @@ Plans:
 **Goal:** Add a Setup menu to the Pi appliance UI that lets a technician remap the physical action buttons (A, B, and the spare X/Y/Start/Select keys) to their logical roles at runtime and persist the mapping — while the D-pad keys (Up/Down/Left/Right) remain fixed for navigation. Also add a physical-confirm-gated "Power Off" Home Menu item for clean on-device SD-card shutdown (folded in during discuss-phase 2026-07-31).
 **Requirements**: No formal REQ-IDs (v1.1 add-on phase). Scope governed by 10-CONTEXT.md's locked decisions D-01 through D-17.
 **Depends on:** Phase 8 (`pi_ui.py` appliance UI, `pi_config.py`), Phase 9 (confirmed button BCM pins)
-**Plans:** 0 plans
+**Plans:** 7 plans in 5 waves
 
 Plans:
-- [ ] TBD (run /gsd:plan-phase 10 to break down)
+- [ ] 10-01-PLAN.md — Foundation: pi_config spare pins + BUTTON_PIN_LABELS + pi_button_map module + pi_power seam (wave 1, autonomous)
+- [ ] 10-02-PLAN.md — Deploy polkit power-off privilege install + sudoers fallback doc (wave 1, autonomous)
+- [ ] 10-03-PLAN.md — PiButtons six-button construction + mapping-aware confirm/cancel + set_mapping/reset (wave 2, autonomous)
+- [ ] 10-04-PLAN.md — pi_display 5 new render screens + 5-item Home Menu + dynamic S1 footer (wave 2, autonomous)
+- [ ] 10-05-PLAN.md — pi_ui mapping-aware dispatch + Home routing + Power Off flow (wave 3, autonomous)
+- [ ] 10-06-PLAN.md — pi_ui Setup menu + learn-mode capture (D-10 conflict) + reset feedback (wave 4, autonomous)
+- [ ] 10-07-PLAN.md — Hardware bring-up checkpoint: deploy, polkit power-off auth, real spare-key remap (wave 5, hardware checkpoint)
 
 ---
 
