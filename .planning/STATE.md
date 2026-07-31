@@ -156,7 +156,8 @@ progress:
 ## Session Info
 
 - **Stopped at**: Phase 10 (Setup menu — remappable button keys) context gathered (10-CONTEXT.md, D-01–D-17). Discussion locked: remap Confirm/Cancel across all 6 action buttons via learn-mode, persist to `~/.config/spr-tool/button_map.json` (BCM-pin-keyed, silent fallback to pi_config defaults), enforce distinct Confirm/Cancel + on-screen Reset, D-05 gate follows the mapping. Also **folded in** a physical-confirm-gated "Power Off" Home Menu item (clean SD-card shutdown via polkit-authorized `systemctl poweroff`, installed by deploy.sh). Phase 8's 08-07 Task 3 checkpoint (steps 2-6) remains separately paused.
-- **Resume file**: `.planning/phases/10-setup-menu-key-remapping/10-CONTEXT.md` — next: `/gsd:plan-phase 10` (or `/gsd:ui-phase 10` first, since this adds Setup/learn-mode/power-off screens)
+- **UI-SPEC**: `10-UI-SPEC.md` approved 2026-07-31 (`/gsd:ui-phase 10`) — checker PASS 6/6 on first pass, no revision loop. Reuses `pi_display.py`'s existing tokens verbatim (zero new colors/fonts/spacing); defines render contracts for the new Setup Menu, Learn Capture (normal + distinct-button conflict variant), Reset Feedback, Power Off Confirm, and Shutting Down screens, plus a 5-item Home Menu (Power Off last) and a dynamic mapping-aware S1 footer. Introduces a `BUTTON_PIN_LABELS` pin→label lookup so screens show "Confirm: A" not pin 21.
+- **Resume file**: `.planning/phases/10-setup-menu-key-remapping/10-UI-SPEC.md` — next: `/gsd:plan-phase 10`
 - **Also pending**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
 - **Test status**: 177 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-31
@@ -186,5 +187,6 @@ progress:
 21. ~~Execute 09-02-PLAN.md (hardware bring-up checkpoint — deploy, run probe on real Pi, confirm pins/DC-RST)~~ DONE
 22. ~~Execute 09-03-PLAN.md (write confirmed pins into `spr_tool/pi_config.py`, strip placeholder language, add D-08 guard tests)~~ DONE
 23. ~~Discuss Phase 10 (Setup menu — remappable button keys) — 10-CONTEXT.md created (D-01–D-17), Power Off menu item folded in~~ DONE (2026-07-31)
-24. **NEXT**: Plan Phase 10 — `/gsd:plan-phase 10` (consider `/gsd:ui-phase 10` first for the new Setup/learn-mode/power-off screens)
-25. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
+24. ~~Generate + approve Phase 10 UI-SPEC (`/gsd:ui-phase 10`) — 10-UI-SPEC.md, checker PASS 6/6~~ DONE (2026-07-31)
+25. **NEXT**: Plan Phase 10 — `/gsd:plan-phase 10`
+26. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
