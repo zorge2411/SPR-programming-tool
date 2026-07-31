@@ -313,3 +313,51 @@ def test_shutting_down_calls_poweroff(app, monkeypatch):
     app._handle_shutting_down()
 
     poweroff_mock.assert_called_once()
+
+
+# --- Task 1 (10-06): Setup Menu (S6) ----------------------------------------
+
+def test_setup_menu_dpad_down_moves_index(app):
+    """D-pad Down increments setup_index by 1; wraps around at 3 rows."""
+    app.state = PiApp.STATE_SETUP
+    app.setup_index = 2
+    app.buttons.dpad_down.is_pressed = True
+
+    app._handle_setup_input()
+
+    assert app.setup_index == 0  # wrapped from 2 → 0 (3 rows total)
+
+
+def test_setup_row0_enters_learn_confirm(app):
+    """S6 row 0 (Remap Confirm) + confirm press → STATE_LEARN_CAPTURE, learn_role='confirm'."""
+    app.state = PiApp.STATE_SETUP
+    app.setup_index = 0
+    app.buttons.button_a.is_pressed = True  # default confirm (pin 21)
+
+    app._handle_setup_input()
+
+    assert app.state == PiApp.STATE_LEARN_CAPTURE
+    assert app.learn_role == "confirm"
+
+
+def test_setup_row2_reset_calls_reset_and_shows_feedback(app):
+    """S6 row 2 (Reset to Defaults) + confirm press → reset_to_defaults called + STATE_RESET_FEEDBACK."""
+    app.state = PiApp.STATE_SETUP
+    app.setup_index = 2
+    app.buttons.reset_to_defaults = unittest.mock.MagicMock()
+    app.buttons.button_a.is_pressed = True  # default confirm (pin 21)
+
+    app._handle_setup_input()
+
+    app.buttons.reset_to_defaults.assert_called_once()
+    assert app.state == PiApp.STATE_RESET_FEEDBACK
+
+
+def test_setup_cancel_returns_home(app):
+    """Cancel-mapped press in S6 Setup Menu → STATE_HOME."""
+    app.state = PiApp.STATE_SETUP
+    app.buttons.button_b.is_pressed = True  # default cancel (pin 20)
+
+    app._handle_setup_input()
+
+    assert app.state == PiApp.STATE_HOME

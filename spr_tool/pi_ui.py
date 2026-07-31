@@ -10,6 +10,7 @@ import contextlib
 import io
 import os
 import sys
+import time
 
 from spr_tool import audit_trail, pi_config, pi_display, pi_power, protocol
 from spr_tool.cli import _DETAIL_CATEGORIES, _field_label
@@ -100,6 +101,8 @@ class PiApp:
         self.result_variant = "success"
         self._progress_sent = 0
         self._progress_total = 0
+        self.learn_role = None  # "confirm" or "cancel" (set by _enter_learn_capture)
+        self.learn_conflict = None  # (conflict_label, other_role) tuple or None (D-10)
 
     def run(self) -> None:
         """Main appliance loop (systemd ExecStart target, D-10). Renders the
@@ -175,6 +178,13 @@ class PiApp:
                     d, self.result_heading, self.result_body, self.result_variant
                 ),
             )
+        elif self.state == self.STATE_SETUP:
+            confirm_label = pi_config.BUTTON_PIN_LABELS[self.buttons.confirm_pin()]
+            cancel_label = pi_config.BUTTON_PIN_LABELS[self.buttons.cancel_pin()]
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_setup_menu(d, confirm_label, cancel_label, self.setup_index),
+            )
         elif self.state == self.STATE_POWER_OFF_CONFIRM:
             confirm_label = pi_config.BUTTON_PIN_LABELS[self.buttons.confirm_pin()]
             cancel_label = pi_config.BUTTON_PIN_LABELS[self.buttons.cancel_pin()]
@@ -205,6 +215,8 @@ class PiApp:
             pass
         elif self.state == self.STATE_UPLOAD_RESULT:
             self._handle_upload_result_input()
+        elif self.state == self.STATE_SETUP:
+            self._handle_setup_input()
         elif self.state == self.STATE_POWER_OFF_CONFIRM:
             self._handle_power_off_confirm_input()
         elif self.state == self.STATE_SHUTTING_DOWN:
@@ -231,12 +243,35 @@ class PiApp:
             elif self.menu_index == 4:
                 self.state = self.STATE_POWER_OFF_CONFIRM
 
+    def _handle_setup_input(self) -> None:
+        """S6 Setup Menu input handler. Mirrors _handle_home_input's nav style
+        over 3 rows; Cancel returns to Home (10-UI-SPEC.md S6)."""
+        pressed = self._poll_nav_input()  # 'up'/'down'/'a'/None (mapping-aware)
+        if pressed == "down":
+            self.setup_index = (self.setup_index + 1) % 3
+        elif pressed == "up":
+            self.setup_index = (self.setup_index - 1) % 3
+        elif pressed == "a":
+            if self.setup_index == 0:
+                self._enter_learn_capture("confirm")
+            elif self.setup_index == 1:
+                self._enter_learn_capture("cancel")
+            elif self.setup_index == 2:
+                self.buttons.reset_to_defaults()
+                self.state = self.STATE_RESET_FEEDBACK
+        elif self.buttons.cancel_pressed():
+            self.state = self.STATE_HOME
+
+    def _enter_learn_capture(self, role: str) -> None:
+        """Transition to S6a Learn Capture for the given role ('confirm'/'cancel')."""
+        self.learn_role = role
+        self.learn_conflict = None
+        self.state = self.STATE_LEARN_CAPTURE
+
     def _poll_nav_input(self) -> str | None:
         """Single-shot poll (checked once per _step() call, not blocking) for
         D-pad Up/Down or the mapped Confirm button (D-12). Returns one of 'up',
         'down', 'a', or None."""
-        import time
-
         if self.buttons.dpad_up.is_pressed:
             time.sleep(NAV_POLL_INTERVAL_S)
             return "up"
@@ -420,8 +455,6 @@ class PiApp:
             self.state = self.STATE_HOME
 
     def _poll_nav_input_with_b(self) -> str | None:
-        import time
-
         if self.buttons.dpad_up.is_pressed:
             time.sleep(NAV_POLL_INTERVAL_S)
             return "up"
