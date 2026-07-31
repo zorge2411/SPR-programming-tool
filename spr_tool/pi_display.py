@@ -43,7 +43,7 @@ SIZE_LABEL = 11     # Regular — footer hints, secondary captions
 BODY_LINE_HEIGHT = int(SIZE_BODY * 1.3)   # 08-UI-SPEC.md Typography deviation note
 LABEL_LINE_HEIGHT = int(SIZE_LABEL * 1.2)
 
-HOME_MENU_ITEMS = ["Upload Firmware", "Radio Info", "Diagnostics"]
+HOME_MENU_ITEMS = ["Upload Firmware", "Radio Info", "Diagnostics", "Setup", "Power Off"]
 
 
 def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
@@ -142,7 +142,7 @@ def create_device():
 
 
 def render_home_menu(draw, radio_connected: bool, selected_index: int) -> None:
-    """S0 — Home Menu. Title bar 'SPR Tool' + status dot + 3 menu rows."""
+    """S0 — Home Menu. Title bar 'SPR Tool' + status dot + 5 menu rows."""
     draw.rectangle((0, 0, pi_config.DISPLAY_WIDTH, TITLE_BAR_HEIGHT), fill=COLOR_ROW_BG)
     heading_font = _font(SIZE_HEADING, bold=True)
     ty = (TITLE_BAR_HEIGHT - SIZE_HEADING) // 2
@@ -176,16 +176,26 @@ def render_home_menu(draw, radio_connected: bool, selected_index: int) -> None:
         y += MENU_ROW_HEIGHT
 
 
-def render_upload_confirm(draw, filename: str, size_bytes: int, serial: str) -> None:
+def render_upload_confirm(
+    draw,
+    filename: str,
+    size_bytes: int,
+    serial: str,
+    confirm_label: str = "A",
+    cancel_label: str = "B",
+) -> None:
     """S1 — Upload Confirm. Heading 'Confirm Upload', destructive-red warning
-    line 'Will REPLACE firmware.', footer hint 'A=Confirm  B=Cancel'
-    (08-UI-SPEC.md Screen-by-Screen Copy, S1 row)."""
+    line 'Will REPLACE firmware.', footer hint dynamic per active mapping (D-12).
+    confirm_label / cancel_label are resolved by the caller from pi_config.BUTTON_PIN_LABELS."""
     _draw_heading_bar(draw, "Confirm Upload")
     display_name = _truncate_filename(filename)
     lines = [display_name, f"{size_bytes} bytes -> {serial}", ""]
     y = _draw_body_lines(draw, lines, CONTENT_TOP)
     draw.text((SAFE_MARGIN, y), "Will REPLACE firmware.", font=_font(SIZE_BODY), fill=COLOR_ERROR)
-    _draw_footer_hint(draw, [("A=Confirm", COLOR_ACCENT), ("B=Cancel", COLOR_ERROR)])
+    _draw_footer_hint(
+        draw,
+        [(f"{confirm_label}=Confirm", COLOR_ACCENT), (f"{cancel_label}=Cancel", COLOR_ERROR)],
+    )
 
 
 def render_no_firmware(draw) -> None:
@@ -259,6 +269,95 @@ def render_error(draw, heading: str, body_lines: list[str]) -> None:
     Heading always COLOR_ERROR; body always COLOR_TEXT."""
     _draw_heading_bar(draw, heading, color=COLOR_ERROR)
     _draw_body_lines(draw, body_lines, CONTENT_TOP, color=COLOR_TEXT)
+
+
+def render_setup_menu(draw, confirm_label: str, cancel_label: str, selected_index: int) -> None:
+    """S6 — Setup Menu. Heading 'Setup', 2-line current-mapping recap, 3 action rows
+    in the same bordered-card style as Home Menu. No footer strip (menu-screen convention).
+    confirm_label / cancel_label are resolved from pi_config.BUTTON_PIN_LABELS by the caller."""
+    _draw_heading_bar(draw, "Setup")
+    body_font = _font(SIZE_BODY)
+
+    # 2-line mapping recap (muted label + white value on same line)
+    y = CONTENT_TOP
+    for label_text, value_text in [("Confirm:", confirm_label), ("Cancel:", cancel_label)]:
+        draw.text((SAFE_MARGIN, y), label_text, font=body_font, fill=COLOR_TEXT_MUTED)
+        label_w = _text_width(draw, label_text + " ", body_font)
+        draw.text((SAFE_MARGIN + label_w, y), value_text, font=body_font, fill=COLOR_TEXT)
+        y += BODY_LINE_HEIGHT
+
+    y += SPACE_SM  # gap between recap and action rows (10-UI-SPEC.md Row-budget check)
+
+    # 3 selectable action rows — same bordered-card pattern as render_home_menu
+    row_labels = ["Remap Confirm", "Remap Cancel", "Reset to Defaults"]
+    row_gap = SPACE_XS
+    for i, label in enumerate(row_labels):
+        row_top = y
+        row_bottom = row_top + MENU_ROW_HEIGHT - row_gap
+        is_selected = i == selected_index
+        draw.rectangle(
+            (SAFE_MARGIN, row_top, pi_config.DISPLAY_WIDTH - SAFE_MARGIN, row_bottom),
+            fill=COLOR_ROW_BG,
+            outline=COLOR_ACCENT if is_selected else None,
+            width=2 if is_selected else 1,
+        )
+        text_color = COLOR_ACCENT if is_selected else COLOR_TEXT
+        text_y = row_top + (MENU_ROW_HEIGHT - row_gap - SIZE_BODY) // 2
+        draw.text((SAFE_MARGIN + SPACE_SM, text_y), label, font=body_font, fill=text_color)
+        y += MENU_ROW_HEIGHT
+
+
+def render_learn_capture(
+    draw, role: str, conflict_label: str = None, other_role: str = None
+) -> None:
+    """S6a — Learn Capture. role is 'CONFIRM' or 'CANCEL'.
+    Normal prompt when conflict_label is None; conflict re-prompt (COLOR_ERROR) when
+    conflict_label / other_role are provided (D-10 invariant re-prompt after invalid capture)."""
+    heading = "Remap Confirm" if role == "CONFIRM" else "Remap Cancel"
+    _draw_heading_bar(draw, heading)
+
+    if conflict_label is None:
+        # Normal state: plain prompt
+        lines = ["Press the button", f"you want for {role}."]
+        _draw_body_lines(draw, lines, CONTENT_TOP, color=COLOR_TEXT)
+    else:
+        # Conflict state: re-prompt in COLOR_ERROR
+        lines = [f"{conflict_label} is already", f"{other_role}.", "Press another button."]
+        _draw_body_lines(draw, lines, CONTENT_TOP, color=COLOR_ERROR)
+
+    _draw_footer_hint(draw, [("Press any action button", COLOR_TEXT_MUTED)])
+
+
+def render_reset_feedback(draw) -> None:
+    """S6b — Setup Reset Feedback. Heading and first body line in COLOR_SUCCESS;
+    second body line (default mapping reminder) in COLOR_TEXT. No footer.
+    Auto-transitions after 1.2s (handled by caller in pi_ui, not here)."""
+    _draw_heading_bar(draw, "Setup", color=COLOR_SUCCESS)
+    body_font = _font(SIZE_BODY)
+    y = CONTENT_TOP
+    draw.text((SAFE_MARGIN, y), "Reset to defaults.", font=body_font, fill=COLOR_SUCCESS)
+    y += BODY_LINE_HEIGHT
+    draw.text((SAFE_MARGIN, y), "Confirm: A  Cancel: B", font=body_font, fill=COLOR_TEXT)
+
+
+def render_power_off_confirm(draw, confirm_label: str, cancel_label: str) -> None:
+    """S7 — Power Off Confirm. Mirrors S1's destructive-warning + dynamic footer shape.
+    confirm_label / cancel_label resolved from pi_config.BUTTON_PIN_LABELS by the caller."""
+    _draw_heading_bar(draw, "Power Off")
+    y = _draw_body_lines(draw, [""], CONTENT_TOP)  # blank line above warning
+    _draw_body_lines(draw, ["This will shut down", "the Pi."], y, color=COLOR_ERROR)
+    _draw_footer_hint(
+        draw,
+        [(f"{confirm_label}=Confirm", COLOR_ACCENT), (f"{cancel_label}=Cancel", COLOR_ERROR)],
+    )
+
+
+def render_shutting_down(draw) -> None:
+    """S7a — Shutting Down. Final frozen frame before halt (D-17).
+    No footer — nothing to press; the frame stays frozen on the physical LCD
+    once the process halts, until power is pulled."""
+    _draw_heading_bar(draw, "Shutting Down")
+    _draw_body_lines(draw, ["Wait ~10s, then", "unplug the Pi."], CONTENT_TOP)
 
 
 def render_frame(device, draw_callback) -> None:
