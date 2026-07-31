@@ -100,11 +100,16 @@ The Harris SPR 7800S uses a USB CDC (Communications Device Class) protocol:
 
 ---
 
+### 🔧 v1.1 — In Progress (Raspberry Pi appliance)
+
+- **Phase 8:** Pi Zero appliance UI foundation (pi_config, pi_buttons, pi_display, deploy.sh). 08-07 Task 3 was paused awaiting real GPIO pin numbers.
+- **Phase 9 — COMPLETE (2026-07-31):** Built `scripts/test_pi_hw.py`, a permanent combined button + LCD bring-up probe, and ran it on the physical Pi Zero. Discovered the real BCM pins (A=21, B=20, D-pad Up=5/Down=16/Left=13/Right=6) and confirmed the LCD's DC=22/RST=27 (the 23/24 placeholders were wrong), resolving the GPIO-23 conflict. Wrote the confirmed values into `spr_tool/pi_config.py` with regression guards — **unblocking Phase 8's paused 08-07 Task 3 step 1**. 177 tests passing.
+
 ### Planned: v1.1+ (Post-MVP)
 - Phase 7: Operations & Monitoring (multiple radios, advanced logging)
-- Phase 8+: TBD based on user feedback
+- Resume Phase 8 08-07 Task 3 steps 2-6: redeploy corrected `pi_config.py` to the Pi and restart the `spr-tool-pi` service with the real pinout.
 
-Last updated: 2026-06-09
+Last updated: 2026-07-31
 
 ## Decisions Made
 - **CLI/UI stack**: questionary (interactive file browser) + rich (progress bar) — chosen Phase 2 (D-08). NOT textual.
