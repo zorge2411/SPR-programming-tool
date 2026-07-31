@@ -79,7 +79,7 @@ Future enhancements:
 **Plans:** 3 plans in 3 waves
 
 Plans:
-- [ ] 09-01-PLAN.md — `scripts/test_pi_hw.py` candidate-pin scan + live LCD readout + Wave 0 unit tests (wave 1, autonomous)
+- [x] 09-01-PLAN.md — `scripts/test_pi_hw.py` candidate-pin scan + live LCD readout + Wave 0 unit tests (wave 1, autonomous)
 - [ ] 09-02-PLAN.md — Sync the probe to the Pi and run it on real hardware to capture true pin numbers (wave 2, hardware checkpoint)
 - [ ] 09-03-PLAN.md — Write confirmed pins into `spr_tool/pi_config.py` + pin-collision guard tests (wave 3, autonomous)
 
