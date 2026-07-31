@@ -70,13 +70,18 @@ Future enhancements:
 
 ### Phase 9: RPI button and LCD test script
 
-**Goal:** [To be planned]
-**Requirements**: TBD
-**Depends on:** Phase 8
-**Plans:** 0 plans
+**Goal:** Discover the button HAT's real BCM pin numbers and prove the 1.54" LCD driver works on the physical Pi Zero, via one permanent combined bring-up script — then write the confirmed pins into `spr_tool/pi_config.py`, unblocking Phase 8's paused 08-07 Task 3 checkpoint.
+
+**Requirements**: No formal REQ-IDs (v1.1 add-on phase). Scope is governed by 09-CONTEXT.md's locked decisions D-01 through D-09 (discovery-mode pin scan, one combined script at `scripts/test_pi_hw.py`, live LCD readout reusing `pi_display.py`, hardware-gated run on the real Pi, `pi_config.py` update, script kept permanently).
+
+**Depends on:** Phase 8 (08-02 `pi_config.py`, 08-03 `pi_buttons.py`, 08-04 `pi_display.py`, 08-07 `deploy/deploy.sh` + confirmed SSH access)
+
+**Plans:** 3 plans in 3 waves
 
 Plans:
-- [ ] TBD (run /gsd:plan-phase 9 to break down)
+- [ ] 09-01-PLAN.md — `scripts/test_pi_hw.py` candidate-pin scan + live LCD readout + Wave 0 unit tests (wave 1, autonomous)
+- [ ] 09-02-PLAN.md — Sync the probe to the Pi and run it on real hardware to capture true pin numbers (wave 2, hardware checkpoint)
+- [ ] 09-03-PLAN.md — Write confirmed pins into `spr_tool/pi_config.py` + pin-collision guard tests (wave 3, autonomous)
 
 ---
 
