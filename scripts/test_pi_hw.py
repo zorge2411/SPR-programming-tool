@@ -16,6 +16,18 @@ Run on the Pi -- MUST use the deploy venv's python, not a bare python3
 
     cd /home/peter/spr-tool && ~/spr-tool-venv/bin/python3 scripts/test_pi_hw.py
 
+Options (all optional -- the bare command above is the normal case):
+    --pins 5,6,13     scan only these BCM pins instead of CANDIDATE_PINS
+    --pull-down       construct every Button with pull_up=False -- use if a
+                      pin reads as permanently pressed or never fires
+                      (09-RESEARCH.md Pitfall 2)
+    --dc N  --rst N   override pi_config.DISPLAY_GPIO_DC / DISPLAY_GPIO_RST
+                      before the display is created, WITHOUT editing
+                      pi_config.py -- use to try alternates 22/24/25/27 if the
+                      screen stays blank (09-RESEARCH.md Open Question 2)
+    --no-display      stdout-only scan, skip the LCD entirely -- use if the
+                      display cannot be brought up at all
+
 Ctrl+C exits and prints the final press-order summary table.
 """
 from __future__ import annotations
@@ -149,3 +161,107 @@ def draw_scan_readout(draw, confirmed, ok_count, total_count, skipped_count):
             ("Ctrl+C to exit", pi_display.COLOR_TEXT_MUTED),
         ],
     )
+
+
+def format_summary(confirmed):
+    """Plain-text press-order table printed on exit. This is the artifact the
+    technician reads to map 'the first button I pressed' -> a BCM pin number,
+    then copies into spr_tool/pi_config.py (D-08)."""
+    lines = ["", "=== Press-order summary ===", "seq  BCM pin"]
+    if not confirmed:
+        lines.append("(no presses detected)")
+    for seq, pin in confirmed:
+        lines.append(f"{seq:>3}  {pin}")
+    return "\n".join(lines)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Pi Zero button HAT + 1.54\" LCD bring-up probe (Phase 9)."
+    )
+    parser.add_argument(
+        "--pins", help="comma-separated BCM pins to scan instead of CANDIDATE_PINS"
+    )
+    parser.add_argument(
+        "--pull-down", action="store_true",
+        help="construct Buttons with pull_up=False (09-RESEARCH.md Pitfall 2)",
+    )
+    parser.add_argument(
+        "--dc", type=int, help="override pi_config.DISPLAY_GPIO_DC (try 22/24/25/27)"
+    )
+    parser.add_argument(
+        "--rst", type=int, help="override pi_config.DISPLAY_GPIO_RST"
+    )
+    parser.add_argument(
+        "--no-display", action="store_true", help="stdout-only scan, skip the LCD"
+    )
+    args = parser.parse_args(argv)
+    args.pin_list = (
+        [int(p) for p in args.pins.split(",") if p.strip()]
+        if args.pins
+        else list(CANDIDATE_PINS)
+    )
+    return args
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+
+    # create_device() reads these at call time, so overriding the module
+    # attributes here changes the real device without editing pi_config.py.
+    if args.dc is not None:
+        pi_config.DISPLAY_GPIO_DC = args.dc
+    if args.rst is not None:
+        pi_config.DISPLAY_GPIO_RST = args.rst
+
+    device = None
+    if not args.no_display:
+        # Pitfall 1: bring the DISPLAY up FIRST so it claims DC/RST before any
+        # candidate Button tries to claim the same pin as an input.
+        device = pi_display.create_device()
+        pi_display.render_frame(device, draw_display_check)
+        print(
+            f"Display check shown (DC={pi_config.DISPLAY_GPIO_DC}, "
+            f"RST={pi_config.DISPLAY_GPIO_RST}) -- if the screen is blank, "
+            f"retry with --dc/--rst alternates 22/24/25/27."
+        )
+        time.sleep(DISPLAY_CHECK_SECONDS)
+
+    buttons, skipped = build_buttons(args.pin_list, pull_up=not args.pull_down)
+    print(
+        f"Scanning {len(buttons)}/{len(args.pin_list)} candidate pins: "
+        f"{sorted(buttons)}  (skipped: {[p for p, _ in skipped]})"
+    )
+
+    confirmed: list[tuple[int, int]] = []
+    pressed_last_tick: set[int] = set()
+    dirty = True   # force one initial paint of the "-- waiting --" state
+    try:
+        while True:
+            new_pins, pressed_last_tick = detect_new_presses(buttons, pressed_last_tick)
+            for pin in new_pins:
+                confirmed.append((len(confirmed) + 1, pin))
+                print(f"PIN {pin} PRESSED (edge #{len(confirmed)})", flush=True)
+                dirty = True
+            if device is not None and dirty:
+                # Redraw ONLY on change -- a full 240x240 SPI push is not free on
+                # a single-core ARMv6 (09-UI-SPEC.md refresh strategy).
+                pi_display.render_frame(
+                    device,
+                    lambda d: draw_scan_readout(
+                        d, confirmed, len(buttons), len(args.pin_list), len(skipped)
+                    ),
+                )
+                dirty = False
+            time.sleep(POLL_INTERVAL_S)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for btn in buttons.values():
+            btn.close()
+    print(format_summary(confirmed))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

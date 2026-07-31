@@ -144,3 +144,32 @@ def test_readout_shows_waiting_placeholder_before_first_press():
     rendered = [t for _xy, t, _fill in draw.texts]
     assert "-- waiting --" in rendered
     assert not [t for t in rendered if t.startswith("#")]
+
+
+def test_format_summary_lists_presses_in_press_order():
+    out = hw.format_summary([(1, 5), (2, 6)])
+
+    assert "seq  BCM pin" in out
+    assert out.index("  1  5") < out.index("  2  6")
+
+
+def test_format_summary_handles_no_presses():
+    assert "(no presses detected)" in hw.format_summary([])
+
+
+def test_parse_args_defaults_to_candidate_pins():
+    args = hw.parse_args([])
+
+    assert args.pin_list == hw.CANDIDATE_PINS
+    assert args.pull_down is False
+    assert args.dc is None
+    assert args.rst is None
+    assert args.no_display is False
+
+
+def test_parse_args_pins_override_and_pull_down():
+    args = hw.parse_args(["--pins", "5,6, 13", "--pull-down", "--dc", "25"])
+
+    assert args.pin_list == [5, 6, 13]
+    assert args.pull_down is True
+    assert args.dc == 25
