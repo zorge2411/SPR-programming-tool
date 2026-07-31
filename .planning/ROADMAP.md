@@ -61,7 +61,7 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 - [x] 08-04-PLAN.md — pi_display.py screen rendering per 08-UI-SPEC.md (all 8 screens)
 - [x] 08-05-PLAN.md — PiApp state machine core: Home Menu, Radio Info, Diagnostics, Error Overlay + spr-tool-pi entry point
 - [x] 08-06-PLAN.md — Upload flow: Confirm/No-Firmware/Progress/Result screens (D-05 gate wired end-to-end)
-- [ ] 08-07-PLAN.md — Deploy script + systemd unit + SSH auth + hardware bring-up checkpoint
+- [x] 08-07-PLAN.md — Deploy script + systemd unit + SSH auth + hardware bring-up checkpoint
 
 ---
 
