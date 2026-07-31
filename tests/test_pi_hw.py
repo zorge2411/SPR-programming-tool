@@ -1,0 +1,146 @@
+"""Hardware-free unit tests for scripts/test_pi_hw.py (09-VALIDATION.md Wave 0).
+
+scripts/ is deliberately not a package (D-04), so the script is loaded by path
+under the alias 'spr_hw_probe' -- this also avoids any pytest module-name
+collision with this test file's own basename.
+"""
+import importlib.util
+from pathlib import Path
+
+import pytest
+from gpiozero.exc import GPIOZeroError
+
+from spr_tool import pi_config, pi_display
+
+_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "test_pi_hw.py"
+_spec = importlib.util.spec_from_file_location("spr_hw_probe", _SCRIPT_PATH)
+hw = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(hw)
+
+
+class FakeButton:
+    """Stand-in for gpiozero.Button -- no real GPIO (mirrors
+    tests/test_pi_buttons.py's FakeButton, STATE.md decision 36)."""
+
+    def __init__(self, pin, bounce_time=None, pull_up=True):
+        self.pin = pin
+        self.bounce_time = bounce_time
+        self.pull_up = pull_up
+        self.is_pressed = False
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class RecordingDraw:
+    """Minimal ImageDraw stand-in capturing every text() call, so layout can be
+    asserted without a real canvas. Supports exactly the three methods
+    pi_display's helpers use: text(), rectangle(), textlength()."""
+
+    def __init__(self):
+        self.texts = []
+
+    def text(self, xy, text, font=None, fill=None):
+        self.texts.append((xy, text, fill))
+
+    def rectangle(self, *args, **kwargs):
+        pass
+
+    def textlength(self, text, font=None):
+        return len(text) * 7
+
+
+def _factory_failing_on(bad_pins):
+    def factory(pin, bounce_time=None, pull_up=True):
+        if pin in bad_pins:
+            raise GPIOZeroError(f"pin {pin} in use")
+        return FakeButton(pin, bounce_time=bounce_time, pull_up=pull_up)
+
+    return factory
+
+
+def test_scan_skips_unavailable_pin():
+    buttons, skipped = hw.build_buttons(
+        hw.CANDIDATE_PINS, button_factory=_factory_failing_on({23})
+    )
+
+    assert 23 not in buttons
+    assert len(buttons) == len(hw.CANDIDATE_PINS) - 1
+    assert [pin for pin, _reason in skipped] == [23]
+
+
+def test_edge_detection_dedupes_held_press():
+    btn = FakeButton(5)
+    buttons = {5: btn}
+    last = set()
+
+    btn.is_pressed = True
+    new, last = hw.detect_new_presses(buttons, last)
+    assert new == [5]
+
+    new, last = hw.detect_new_presses(buttons, last)
+    assert new == []            # still held -- no second edge
+
+    btn.is_pressed = False
+    new, last = hw.detect_new_presses(buttons, last)
+    assert new == []
+
+    btn.is_pressed = True
+    new, last = hw.detect_new_presses(buttons, last)
+    assert new == [5]           # re-press -- new edge
+
+
+def test_readout_uses_pi_display_helpers(monkeypatch):
+    calls = {"heading": [], "body": [], "footer": []}
+    monkeypatch.setattr(
+        pi_display, "_draw_heading_bar",
+        lambda draw, text, color=pi_display.COLOR_TEXT: calls["heading"].append(text),
+    )
+    monkeypatch.setattr(
+        pi_display, "_draw_body_lines",
+        lambda draw, lines, start_y, color=pi_display.COLOR_TEXT,
+        line_height=pi_display.BODY_LINE_HEIGHT: (
+            calls["body"].append((lines, color)) or start_y + line_height
+        ),
+    )
+    monkeypatch.setattr(
+        pi_display, "_draw_footer_hint",
+        lambda draw, segments: calls["footer"].append(segments),
+    )
+
+    hw.draw_scan_readout(RecordingDraw(), [(1, 5), (2, 6)], 12, 13, 1)
+
+    assert calls["heading"] == ["GPIO Pin Scan"]
+    assert len(calls["body"]) == 2          # one call per history row
+    assert len(calls["footer"]) == 1
+
+
+def test_build_buttons_defaults_to_config_bounce_time():
+    buttons, skipped = hw.build_buttons([5, 6], button_factory=FakeButton)
+
+    assert skipped == []
+    assert all(b.bounce_time == pi_config.BUTTON_BOUNCE_TIME_S for b in buttons.values())
+    assert all(b.pull_up is True for b in buttons.values())
+
+
+def test_readout_history_capped_at_five_rows():
+    confirmed = [(i, i + 2) for i in range(1, 9)]   # 8 presses
+    draw = RecordingDraw()
+
+    hw.draw_scan_readout(draw, confirmed, 13, 13, 0)
+
+    history = [t for _xy, t, _fill in draw.texts if t.startswith("#")]
+    assert len(history) == hw.MAX_HISTORY_ROWS == 5
+    assert history[0] == "#8 pin 10"                # newest drawn first
+    assert history[-1] == "#4 pin 6"
+
+
+def test_readout_shows_waiting_placeholder_before_first_press():
+    draw = RecordingDraw()
+
+    hw.draw_scan_readout(draw, [], 13, 13, 0)
+
+    rendered = [t for _xy, t, _fill in draw.texts]
+    assert "-- waiting --" in rendered
+    assert not [t for t in rendered if t.startswith("#")]
