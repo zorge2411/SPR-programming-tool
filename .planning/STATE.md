@@ -155,8 +155,9 @@ progress:
 
 ## Session Info
 
-- **Stopped at**: Phase 9 (RPI button and LCD test script) is now fully executed and complete — 09-01 (script), 09-02 (hardware bring-up), 09-03 (pin write-back + guard tests) all done. Phase 8 remains separately paused at 08-07 Task 3 checkpoint (human-verify — physical hardware bring-up), but its step 1 (pin confirmation) is now satisfied; resuming that checkpoint is the next action.
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
+- **Stopped at**: Phase 10 (Setup menu — remappable button keys) context gathered (10-CONTEXT.md, D-01–D-17). Discussion locked: remap Confirm/Cancel across all 6 action buttons via learn-mode, persist to `~/.config/spr-tool/button_map.json` (BCM-pin-keyed, silent fallback to pi_config defaults), enforce distinct Confirm/Cancel + on-screen Reset, D-05 gate follows the mapping. Also **folded in** a physical-confirm-gated "Power Off" Home Menu item (clean SD-card shutdown via polkit-authorized `systemctl poweroff`, installed by deploy.sh). Phase 8's 08-07 Task 3 checkpoint (steps 2-6) remains separately paused.
+- **Resume file**: `.planning/phases/10-setup-menu-key-remapping/10-CONTEXT.md` — next: `/gsd:plan-phase 10` (or `/gsd:ui-phase 10` first, since this adds Setup/learn-mode/power-off screens)
+- **Also pending**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
 - **Test status**: 177 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-31
 
@@ -184,4 +185,6 @@ progress:
 20. ~~Execute 09-01-PLAN.md (scripts/test_pi_hw.py: candidate-pin scan, LCD readout, CLI entry point)~~ DONE
 21. ~~Execute 09-02-PLAN.md (hardware bring-up checkpoint — deploy, run probe on real Pi, confirm pins/DC-RST)~~ DONE
 22. ~~Execute 09-03-PLAN.md (write confirmed pins into `spr_tool/pi_config.py`, strip placeholder language, add D-08 guard tests)~~ DONE
-23. **NEXT**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
+23. ~~Discuss Phase 10 (Setup menu — remappable button keys) — 10-CONTEXT.md created (D-01–D-17), Power Off menu item folded in~~ DONE (2026-07-31)
+24. **NEXT**: Plan Phase 10 — `/gsd:plan-phase 10` (consider `/gsd:ui-phase 10` first for the new Setup/learn-mode/power-off screens)
+25. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
