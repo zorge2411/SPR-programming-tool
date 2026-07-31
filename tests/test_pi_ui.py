@@ -35,7 +35,8 @@ def test_home_menu_dpad_down_increments_index(app):
 
 
 def test_home_menu_index_wraps_at_top(app):
-    app.menu_index = 2
+    from spr_tool.pi_display import HOME_MENU_ITEMS
+    app.menu_index = len(HOME_MENU_ITEMS) - 1
     app.buttons.dpad_down.is_pressed = True
 
     app._handle_home_input()
