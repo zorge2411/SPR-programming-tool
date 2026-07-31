@@ -221,6 +221,10 @@ def test_pi_config_gpio_pins_are_unique():
     pins = [
         pi_config.BUTTON_A_PIN,
         pi_config.BUTTON_B_PIN,
+        pi_config.BUTTON_X_PIN,
+        pi_config.BUTTON_Y_PIN,
+        pi_config.BUTTON_START_PIN,
+        pi_config.BUTTON_SELECT_PIN,
         pi_config.DPAD_UP_PIN,
         pi_config.DPAD_DOWN_PIN,
         pi_config.DPAD_LEFT_PIN,
@@ -240,6 +244,10 @@ def test_button_pins_never_collide_with_spi_bus():
     button_pins = {
         pi_config.BUTTON_A_PIN,
         pi_config.BUTTON_B_PIN,
+        pi_config.BUTTON_X_PIN,
+        pi_config.BUTTON_Y_PIN,
+        pi_config.BUTTON_START_PIN,
+        pi_config.BUTTON_SELECT_PIN,
         pi_config.DPAD_UP_PIN,
         pi_config.DPAD_DOWN_PIN,
         pi_config.DPAD_LEFT_PIN,
@@ -247,3 +255,9 @@ def test_button_pins_never_collide_with_spi_bus():
     }
 
     assert not (button_pins & spi_pins)
+
+
+def test_button_pin_labels_cover_all_six_action_pins():
+    """10-UI-SPEC.md: BUTTON_PIN_LABELS must map every action-button BCM pin to
+    its printed HAT label so screens show 'Confirm: A' not 'Confirm: 21'."""
+    assert set(pi_config.BUTTON_PIN_LABELS) == {21, 20, 15, 12, 19, 26}
