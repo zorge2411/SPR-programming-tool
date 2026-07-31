@@ -175,6 +175,18 @@ class PiApp:
                     d, self.result_heading, self.result_body, self.result_variant
                 ),
             )
+        elif self.state == self.STATE_POWER_OFF_CONFIRM:
+            confirm_label = pi_config.BUTTON_PIN_LABELS[self.buttons.confirm_pin()]
+            cancel_label = pi_config.BUTTON_PIN_LABELS[self.buttons.cancel_pin()]
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_power_off_confirm(d, confirm_label, cancel_label),
+            )
+        elif self.state == self.STATE_SHUTTING_DOWN:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_shutting_down(d),
+            )
         else:
             raise NotImplementedError(f"_render: unhandled state {self.state!r}")
 
@@ -193,6 +205,10 @@ class PiApp:
             pass
         elif self.state == self.STATE_UPLOAD_RESULT:
             self._handle_upload_result_input()
+        elif self.state == self.STATE_POWER_OFF_CONFIRM:
+            self._handle_power_off_confirm_input()
+        elif self.state == self.STATE_SHUTTING_DOWN:
+            self._handle_shutting_down()
         else:
             raise NotImplementedError(f"_step: unhandled state {self.state!r}")
 
@@ -358,6 +374,20 @@ class PiApp:
     def _handle_upload_result_input(self) -> None:
         if self.buttons.confirm_pressed() or self.buttons.cancel_pressed():
             self.state = self.STATE_HOME
+
+    def _handle_power_off_confirm_input(self) -> None:
+        """S7 Power Off Confirm — reuses the single D-05 gate (single-gate discipline,
+        decision 43). Confirm → S7a; Cancel → HOME. No bespoke poll loop."""
+        confirmed = self.buttons.wait_for_confirm(timeout=None)
+        if confirmed:
+            self.state = self.STATE_SHUTTING_DOWN
+        else:
+            self.state = self.STATE_HOME
+
+    def _handle_shutting_down(self) -> None:
+        """S7a — S7a frame already rendered by _render; now halt (D-16/D-17).
+        pi_power is monkeypatched in tests so the dev host never actually halts."""
+        pi_power.poweroff()
 
     def _enter_radio_info(self) -> None:
         try:

@@ -280,3 +280,36 @@ def test_upload_verify_failure_records_audit_trail(app_with_pending_upload, monk
     record_mock.assert_called_once()
     assert record_mock.call_args.kwargs["status"] == "failed"
     assert record_mock.call_args.kwargs["exit_code"] == 3
+
+
+# --- Task 3: Power Off flow (S7 / S7a) --------------------------------------
+
+def test_power_off_confirm_yes_transitions_to_shutting_down(app):
+    """S7 Confirm → S7a (Shutting Down). Reuses wait_for_confirm gate."""
+    app.buttons.wait_for_confirm = unittest.mock.MagicMock(return_value=True)
+    app.state = PiApp.STATE_POWER_OFF_CONFIRM
+
+    app._handle_power_off_confirm_input()
+
+    app.buttons.wait_for_confirm.assert_called_once_with(timeout=None)
+    assert app.state == PiApp.STATE_SHUTTING_DOWN
+
+
+def test_power_off_confirm_cancel_returns_home(app):
+    """S7 Cancel → S0 (Home). Single-gate discipline preserved (decision 43)."""
+    app.buttons.wait_for_confirm = unittest.mock.MagicMock(return_value=False)
+    app.state = PiApp.STATE_POWER_OFF_CONFIRM
+
+    app._handle_power_off_confirm_input()
+
+    assert app.state == PiApp.STATE_HOME
+
+
+def test_shutting_down_calls_poweroff(app, monkeypatch):
+    """S7a: _handle_shutting_down() calls pi_power.poweroff() — dev host never halts."""
+    poweroff_mock = unittest.mock.MagicMock()
+    monkeypatch.setattr(pi_ui_module.pi_power, "poweroff", poweroff_mock)
+
+    app._handle_shutting_down()
+
+    poweroff_mock.assert_called_once()
