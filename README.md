@@ -2,7 +2,7 @@
 
 A professional-grade Python CLI for managing firmware uploads and extended status monitoring on Harris SPR 7800S tactical radios via USB.
 
-**Status:** ✅ Phase 1-5 Complete (MVP with real hardware verification)
+**Status:** ✅ Phase 1-5 Complete (MVP with real hardware verification) · ✅ Phase 8-10 Complete (Raspberry Pi field appliance)
 
 ## Features
 
@@ -12,6 +12,7 @@ A professional-grade Python CLI for managing firmware uploads and extended statu
 - **USB diagnostics** — Troubleshoot Windows CDC/libusb driver conflicts without radio connection
 - **Cross-platform** — Linux (cdc_acm) and Windows (WinUSB) support
 - **No external tools** — Pure Python, all USB communication via libusb backend
+- **Standalone field appliance** — Optional Raspberry Pi Zero + touchscreen/button build for uploading firmware with no laptop (see [Raspberry Pi Appliance](#raspberry-pi-appliance))
 
 ## Installation
 
@@ -245,6 +246,110 @@ The radio splits extended information across 5 request types:
 
 The tool automatically sends all 5 requests and aggregates the responses into one 42-field dictionary.
 
+## Raspberry Pi Appliance
+
+For field use without a laptop, `spr_tool` can run as a **standalone appliance** on a
+Raspberry Pi Zero with a small SPI touchscreen + button HAT. The Pi boots straight into
+a menu-driven UI (`spr-tool-pi`) that drives the same upload/verify/diagnostics code as
+the CLI — no SSH session needed for day-to-day use.
+
+### Hardware
+
+| Component | Spec |
+|-----------|------|
+| Board | Original Raspberry Pi Zero / Zero W (v1.3) — single-core ARMv6, 512 MB RAM |
+| Display | 1.54" SPI touchscreen HAT, 240×240, ST7789-family panel, resistive touch |
+| Input | D-pad (Up/Down/Left/Right) + 6 action buttons (A, B, X, Y, Start, Select) on the same HAT |
+| OS | Raspberry Pi OS Lite (Debian Trixie), 32-bit/armhf |
+
+The HAT is a gamepad-style kit (RetroPie/"GamePi" family) marketed for the Pi Zero 2 W
+but physically compatible with the original Zero via the same 40-pin header — this
+project's UI load is far lighter than the emulation workloads the kit is normally sold for.
+
+**Confirmed GPIO pinout** (BCM numbering, discovered via `scripts/test_pi_hw.py` — see
+`spr_tool/pi_config.py`):
+
+| Pin | Role |
+|-----|------|
+| 21 | Button A |
+| 20 | Button B |
+| 15 | Button X (spare) |
+| 12 | Button Y (spare) |
+| 19 | Button Start (spare) |
+| 26 | Button Select (spare) |
+| 5 / 16 | D-pad Up / Down |
+| 13 / 6 | D-pad Left / Right (reserved, unused) |
+| SPI0.0, DC=22, RST=27 | Display |
+
+If the HAT is ever replaced or re-wired, re-run `scripts/test_pi_hw.py` on the device —
+it live-scans candidate pins and shows a readout on the LCD to re-discover the mapping.
+
+### What the appliance UI does
+
+Boots to a 5-item Home Menu, navigated entirely with the D-pad + a physical Confirm
+button (touch can display state but can never confirm a destructive action — firmware
+upload and power-off both require a physical button press):
+
+1. **Upload Firmware** — reads the currently "active" `.hcpa` file (see below), shows
+   size/serial, physical-button-confirmed upload with a live progress bar, then verifies
+2. **Radio Info** — the same 42-field extended status as `spr-tool --info --detailed`
+3. **Diagnostics** — on-screen USB diagnostics, no radio connection required
+4. **Setup** — remap which physical button performs Confirm/Cancel (see below)
+5. **Power Off** — physical-button-confirmed, clean OS shutdown safe for SD-card power loss
+
+**Remappable buttons:** any of the 6 action buttons (A/B/X/Y/Start/Select) can be
+assigned to the Confirm or Cancel role via **Setup → Remap Confirm/Cancel**, using
+press-to-assign "learn mode" (press the button you want — no need to know its printed
+label). The D-pad always stays fixed to navigation and is never remappable. The mapping
+is saved to `~/.config/spr-tool/button_map.json`, survives reboots and redeploys, and
+silently falls back to the default (A=Confirm, B=Cancel) if the file is missing or
+corrupt. **Setup → Reset to Defaults** restores A/B without needing SSH.
+
+**Firmware selection** is fixed-folder + pointer, not on-device browsing: firmware files
+live in `~/spr-firmware/` on the Pi, and `~/spr-firmware/active.hcpa` is a symlink to
+whichever one is live. Switching firmware is an SSH-only operation:
+
+```bash
+ln -sfn ~/spr-firmware/new_version.hcpa ~/spr-firmware/active.hcpa
+```
+
+### Deploying to the Pi
+
+```bash
+# Default target: peter@192.168.68.117
+./deploy/deploy.sh
+
+# Or override the target
+SPR_PI_HOST=peter@192.168.68.117 ./deploy/deploy.sh
+```
+
+The script is idempotent and safe to re-run any time `spr_tool` or the Pi UI code
+changes. It:
+1. Packs and copies the repo to the Pi over SCP
+2. Installs apt prerequisites (`python3-venv`, `python3-spidev`, `python3-gpiozero`,
+   `libusb-1.0-0`, `polkitd`, etc.)
+3. Adds the service user to the `spi`/`gpio` groups
+4. Creates/updates a venv and installs `spr_tool[pi]` editable
+5. Installs the polkit rule that authorizes the non-root service user to shut the
+   Pi down cleanly (`org.freedesktop.login1.power-off`) — no `sudo`, no root service
+6. Installs the `spr-tool-pi.service` systemd unit and restarts it — the appliance
+   UI then starts automatically on every boot
+
+Install just the Pi extras locally (e.g. for testing on the Pi itself):
+
+```bash
+pip install -e ".[pi]"
+```
+
+### Development / testing off the Pi
+
+All of `pi_display.py`'s screen rendering and the button/state-machine logic in
+`pi_ui.py`/`pi_buttons.py` are pure-function / dependency-injected and fully unit
+tested on a regular dev machine (no GPIO, no SPI hardware required) — see
+`tests/test_pi_display.py`, `tests/test_pi_buttons.py`, `tests/test_pi_ui.py`,
+`tests/test_pi_button_map.py`. Only real GPIO capture and the actual OS shutdown are
+hardware-gated and verified on the physical unit.
+
 ## Development
 
 Install with dev dependencies:
@@ -270,4 +375,4 @@ Expected: ≥90% code coverage, 125+ tests passing. See `tests/README.md` for te
 
 ---
 
-**Last Updated:** June 2026 | **Test Status:** 125/125 passing | **Coverage:** ≥90%
+**Last Updated:** July 2026 | **Test Status:** 220/222 passing (2 skipped, elevated-privilege only) | **Coverage:** ≥90%
