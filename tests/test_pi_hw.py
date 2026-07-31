@@ -204,3 +204,46 @@ def test_parse_args_pins_override_and_pull_down():
     assert args.pin_list == [5, 6, 13]
     assert args.pull_down is True
     assert args.dc == 25
+
+
+def test_pi_config_has_no_placeholder_language():
+    """D-08: the hardware checkpoint removed every guess from pi_config.py."""
+    source = Path(pi_config.__file__).read_text(encoding="utf-8")
+
+    assert "placeholder, hardware-gated" not in source
+    assert "TBD" not in source
+    assert "CONFIRMED against the physical unit" in source
+
+
+def test_pi_config_gpio_pins_are_unique():
+    """The GPIO-23 class of bug (09-RESEARCH.md Pitfall 1): no two constants may
+    claim the same BCM pin -- a display DC line cannot also be a button input."""
+    pins = [
+        pi_config.BUTTON_A_PIN,
+        pi_config.BUTTON_B_PIN,
+        pi_config.DPAD_UP_PIN,
+        pi_config.DPAD_DOWN_PIN,
+        pi_config.DPAD_LEFT_PIN,
+        pi_config.DPAD_RIGHT_PIN,
+        pi_config.DISPLAY_GPIO_DC,
+        pi_config.DISPLAY_GPIO_RST,
+    ]
+    assigned = [p for p in pins if p is not None]
+
+    assert len(set(assigned)) == len(assigned), f"duplicate BCM pin in {assigned}"
+
+
+def test_button_pins_never_collide_with_spi_bus():
+    """09-RESEARCH.md Pattern 3: BCM 7/8/9/10/11 are SPI0 (CE1/CE0/MISO/MOSI/
+    SCLK) and belong to the display bus -- never to a button."""
+    spi_pins = {7, 8, 9, 10, 11}
+    button_pins = {
+        pi_config.BUTTON_A_PIN,
+        pi_config.BUTTON_B_PIN,
+        pi_config.DPAD_UP_PIN,
+        pi_config.DPAD_DOWN_PIN,
+        pi_config.DPAD_LEFT_PIN,
+        pi_config.DPAD_RIGHT_PIN,
+    }
+
+    assert not (button_pins & spi_pins)

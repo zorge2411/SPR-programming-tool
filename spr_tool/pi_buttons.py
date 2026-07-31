@@ -3,8 +3,8 @@
 Uses gpiozero.Button per 08-RESEARCH.md Standard Stack (NOT RPi.GPIO — see
 08-RESEARCH.md Anti-Patterns: RPi.GPIO is not officially supported by the
 Raspberry Pi Foundation and has documented Bookworm-kernel breakage). Pin
-numbers come from spr_tool.pi_config (TBD placeholders — see that module's
-docstring for the hardware-gated checkpoint that must confirm real values).
+numbers come from spr_tool.pi_config, confirmed against the physical HAT in
+Phase 9 via scripts/test_pi_hw.py.
 """
 import time
 

@@ -122,8 +122,8 @@ def _draw_body_lines(
 def create_device():
     """Construct the real luma.lcd st7789 SPI device. HARDWARE ONLY — lazy
     import so this module is importable without luma.lcd/SPI present.
-    DC/RST pins and rotation come from pi_config (TBD until the hardware-gated
-    checkpoint in 08-07-PLAN.md confirms them for the real kit)."""
+    DC/RST pins and rotation come from pi_config, confirmed against the
+    physical panel in Phase 9 via scripts/test_pi_hw.py."""
     from luma.core.interface.serial import spi
     from luma.lcd.device import st7789
 
