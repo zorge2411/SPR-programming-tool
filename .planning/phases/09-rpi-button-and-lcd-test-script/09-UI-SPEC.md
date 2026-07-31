@@ -134,7 +134,7 @@ into one combined display+button-construction step):
    with the same `(text, color)` segment style `_draw_footer_hint` already uses —
    `"Candidates: {ok}/{total}"` in `COLOR_TEXT_MUTED`, followed by
    `"  Skipped: {n}"` in `COLOR_ERROR` if `n > 0` else `COLOR_TEXT_MUTED`
-4. **Confirmed-mapping history** (Body 14px, `BODY_LINE_HEIGHT`=18px rows, up to **6 rows**
+4. **Confirmed-mapping history** (Body 14px, `BODY_LINE_HEIGHT`=18px rows, up to **5 rows**
    — see row-budget math below): format `"#{seq} pin {p}"`, newest press at the **top**
    row in `COLOR_ACCENT`, all older rows in `COLOR_TEXT`. Oldest entries scroll off the
    top of the visible window as new ones arrive (simple fixed-window slice, no scroll
@@ -142,7 +142,7 @@ into one combined display+button-construction step):
 5. **Footer strip** (24px, reuses `_draw_footer_hint` unmodified): `"Presses: {total}"` +
    `"Ctrl+C to exit"`, both segments in `COLOR_TEXT_MUTED` (Label 11px)
 
-**Row-budget math (why 6, not 7 or 8):** Content area runs from `CONTENT_TOP` (40px) to
+**Row-budget math (why 5, not 6, 7, or 8):** Content area runs from `CONTENT_TOP` (40px) to
 `DISPLAY_HEIGHT - FOOTER_HEIGHT - SAFE_MARGIN` (240 − 24 − 8 = 208px) = 168px total. The
 Display-size readout (28px) + its `SPACE_SM` gap (8px) + the status line
 (`BODY_LINE_HEIGHT`=18px) + a `SPACE_SM` gap (8px) before the history list consumes
