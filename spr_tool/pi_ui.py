@@ -84,6 +84,7 @@ class PiApp:
         self.device = device
         self.state = self.STATE_HOME
         self.menu_index = 0
+        self.setup_index = 0  # highlight cursor for S6 Setup Menu (10-06)
         self.info_heading = "Radio Info"
         self.info_fields: list[tuple[str, str]] = []
         self.info_scroll = 0
@@ -208,6 +209,11 @@ class PiApp:
                 self._enter_radio_info()
             elif self.menu_index == 2:
                 self._enter_diagnostics()
+            elif self.menu_index == 3:
+                self.state = self.STATE_SETUP
+                self.setup_index = 0  # reset highlight to first Setup row
+            elif self.menu_index == 4:
+                self.state = self.STATE_POWER_OFF_CONFIRM
 
     def _poll_nav_input(self) -> str | None:
         """Single-shot poll (checked once per _step() call, not blocking) for

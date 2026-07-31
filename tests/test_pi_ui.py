@@ -87,6 +87,26 @@ def test_home_menu_select_uses_mapped_confirm(app, monkeypatch):
     assert app.state == PiApp.STATE_DIAGNOSTICS
 
 
+def test_home_row3_enters_setup(app):
+    """S0 row 3 (Setup) transitions to STATE_SETUP (10-UI-SPEC.md S6)."""
+    app.menu_index = 3
+    app.buttons.button_a.is_pressed = True  # default confirm
+
+    app._handle_home_input()
+
+    assert app.state == PiApp.STATE_SETUP
+
+
+def test_home_row4_enters_power_off_confirm(app):
+    """S0 row 4 (Power Off) transitions to STATE_POWER_OFF_CONFIRM (10-UI-SPEC.md S7)."""
+    app.menu_index = 4
+    app.buttons.button_a.is_pressed = True  # default confirm
+
+    app._handle_home_input()
+
+    assert app.state == PiApp.STATE_POWER_OFF_CONFIRM
+
+
 def test_home_menu_dpad_down_increments_index(app):
     app.buttons.dpad_down.is_pressed = True
 
