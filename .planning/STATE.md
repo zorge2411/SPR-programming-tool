@@ -26,6 +26,8 @@ progress:
 - Phase 8 discussed 2026-07-30: confirmed original Pi Zero v1.3 (not Zero 2W) with a 1.54" resistive touchscreen + physical D-pad/action-button HAT (product link in 08-CONTEXT.md). Locked as a **standalone appliance** — touchscreen/buttons drive Upload + Info/Diagnostics, physical-button confirm (not touch, to avoid accidental taps), small fixed firmware-file set with a config pointer (no on-device browsing), SSH/SCP-only delivery, repeatable deploy script, systemd autostart on boot. Flagged risk: `libusb` PyPI wheel may not ship an armv6l/armhf build — may need system `apt` libusb instead (research item, see 08-CONTEXT.md canonical_refs).
 - Phase 9 added via /gsd:add-phase (2026-07-30): RPI button and LCD test script — not yet planned; depends on Phase 8 (which is mid-execution, paused at the 08-07 Task 3 hardware bring-up checkpoint).
 - Phase 9 discussed 2026-07-31: locked as one combined `scripts/test_pi_hw.py` (dev-only, not installed as a package entry point) that scans candidate GPIO pins and shows a live pin-scan readout on the LCD (reusing `pi_display.py`'s driver/drawing code) to discover the button HAT's real BCM pins — directly unblocking Phase 8's paused 08-07 Task 3 checkpoint. Phase 9 includes actually running the script against the real Pi and updating `spr_tool/pi_config.py`'s placeholder pins with confirmed values. Script is kept permanently afterward as a field diagnostic tool (see 09-CONTEXT.md).
+- Phase 9 researched 2026-07-31 (09-RESEARCH.md): recovered a concrete 13-pin BUTTON candidate list from a vendor (Spotpear) `key_test_gpiozero.py` demo script (`3, 5, 6, 16, 13, 26, 19, 21, 20, 15, 12, 14, 23`), 6 of which already match `pi_config.py`'s placeholders. Flagged a real conflict: placeholder `DISPLAY_GPIO_DC=23` collides with candidate button pin 23 — the hardware checkpoint must verify display first, then scan buttons, sequentially. DC/RST display pins remain LOW-confidence/unresolved (no vendor doc found) — must be found empirically on hardware.
+- Phase 9 UI-SPEC approved 2026-07-31 (09-UI-SPEC.md): routed through `/gsd:ui-phase` after a roadmap-keyword false-positive (matched "ui" inside "Requirements"); scope is intentionally small — one diagnostic screen reusing 100% of `pi_display.py`'s existing color/typography/spacing tokens, showing a live last-press readout + status line + up to 5 rows of confirmed button→pin history + footer. UI checker approved with one non-blocking prose fix applied (row-count text corrected from "6" to "5" to match the actual row-budget math and the `confirmed[-5:]` instruction).
 
 ## Current Status
 
@@ -149,10 +151,10 @@ progress:
 
 ## Session Info
 
-- **Stopped at**: 08-07 Task 3 checkpoint (human-verify — physical hardware bring-up: pins, display, live deploy, radio smoke test, boot test)
-- **Resume file**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md`
+- **Stopped at**: Phase 9 UI-SPEC approved; ready to resume `/gsd:plan-phase 9` (planning was interrupted by the UI Design Contract Gate). Phase 8 remains separately paused at 08-07 Task 3 checkpoint (human-verify — physical hardware bring-up: pins, display, live deploy, radio smoke test, boot test).
+- **Resume file**: `.planning/phases/09-rpi-button-and-lcd-test-script/09-UI-SPEC.md` (then run `/gsd:plan-phase 9`); Phase 8's separate resume file remains `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md`
 - **Test status**: 163 tests passing, 2 skipped (Windows symlink-privilege accommodation)
-- **Last session**: 2026-07-30
+- **Last session**: 2026-07-31
 
 ## Next Steps
 
@@ -170,4 +172,8 @@ progress:
 12. ~~Execute 08-06-PLAN.md (Upload flow: Confirm/No-Firmware/Progress/Result screens, D-05 gate wired end-to-end)~~ DONE
 13. ~~Execute 08-07-PLAN.md Task 1 (deploy/deploy.sh + deploy/spr-tool-pi.service)~~ DONE
 14. ~~08-07 Task 2 checkpoint (human-action) — SSH key-based auth to the Pi~~ DONE (confirmed `peter@192.168.68.117`, batch-mode SSH verified working; deploy.sh/systemd unit corrected for the real username)
-15. **NEXT**: 08-07 Task 3 checkpoint (human-verify) — physical hardware bring-up: confirm real GPIO pin numbers in `spr_tool/pi_config.py`, run `./deploy/deploy.sh` twice (idempotency), confirm display/D-pad, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test
+15. 08-07 Task 3 checkpoint (human-verify) — physical hardware bring-up: confirm real GPIO pin numbers in `spr_tool/pi_config.py`, run `./deploy/deploy.sh` twice (idempotency), confirm display/D-pad, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test — **paused**, expected to be informed/unblocked by Phase 9's pin-discovery script
+16. ~~Discuss Phase 9 (RPI button and LCD test script) — 09-CONTEXT.md created~~ DONE
+17. ~~Research Phase 9 (09-RESEARCH.md) + Validation strategy (09-VALIDATION.md)~~ DONE
+18. ~~Generate + approve Phase 9 UI-SPEC (09-UI-SPEC.md)~~ DONE
+19. **NEXT**: `/gsd:plan-phase 9` — create PLAN.md(s) for Phase 9 (script implementation + hardware-gated pin-confirmation checkpoint)
