@@ -1,2 +1,3 @@
 *.sh text eol=lf
 deploy/spr-tool-pi.service text eol=lf
+deploy/polkit/49-spr-tool-poweroff.rules text eol=lf

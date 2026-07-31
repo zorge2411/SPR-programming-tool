@@ -1,0 +1,13 @@
+// /etc/polkit-1/rules.d/49-spr-tool-poweroff.rules
+// Grants the non-root spr-tool service user (peter) permission to power the
+// Pi off without a password/sudo, so the on-device Power Off menu item (D-14/
+// D-16) works while the systemd service stays non-root (STATE decision 47).
+// Numbered <50 so it evaluates before distro defaults. Trixie polkitd requires
+// this JS .rules format; .pkla local-authority files are silently ignored.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.login1.power-off" ||
+         action.id == "org.freedesktop.login1.power-off-multiple-sessions") &&
+        subject.user == "peter") {
+        return polkit.Result.YES;
+    }
+});
