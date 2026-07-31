@@ -11,11 +11,60 @@ class FakeButton:
 
 
 class FakeButtons:
+    """Fake PiButtons that mirrors the real PiButtons API (D-12 mapping-aware).
+
+    Default mapping: Confirm=A (pin 21), Cancel=B (pin 20) — same as pi_config
+    defaults. Use set_mapping() to remap for mapping-aware tests.
+    """
+
     def __init__(self):
         self.button_a = FakeButton()
         self.button_b = FakeButton()
+        self.button_x = FakeButton()
+        self.button_y = FakeButton()
+        self.button_start = FakeButton()
+        self.button_select = FakeButton()
         self.dpad_up = FakeButton()
         self.dpad_down = FakeButton()
+        self._confirm_pin = 21  # default: A
+        self._cancel_pin = 20   # default: B
+        self._action_buttons = {
+            21: self.button_a,
+            20: self.button_b,
+            15: self.button_x,
+            12: self.button_y,
+            19: self.button_start,
+            26: self.button_select,
+        }
+
+    def confirm_pressed(self) -> bool:
+        return self._action_buttons[self._confirm_pin].is_pressed
+
+    def cancel_pressed(self) -> bool:
+        return self._action_buttons[self._cancel_pin].is_pressed
+
+    def confirm_pin(self) -> int:
+        return self._confirm_pin
+
+    def cancel_pin(self) -> int:
+        return self._cancel_pin
+
+    def wait_for_confirm(self, timeout=None) -> bool:
+        """Non-blocking default; override with MagicMock in tests that use it."""
+        return False
+
+    def set_mapping(self, role: str, pin: int) -> None:
+        if role == "confirm":
+            self._confirm_pin = pin
+        elif role == "cancel":
+            self._cancel_pin = pin
+
+    def reset_to_defaults(self) -> None:
+        self._confirm_pin = 21
+        self._cancel_pin = 20
+
+    def action_button_pins(self) -> list:
+        return list(self._action_buttons)
 
 
 @pytest.fixture
@@ -24,6 +73,18 @@ def app():
     buttons = FakeButtons()
     device = unittest.mock.MagicMock()
     return PiApp(radio, buttons, device)
+
+
+def test_home_menu_select_uses_mapped_confirm(app, monkeypatch):
+    """D-12: confirm_pressed() resolves the active mapping, not hardcoded button_a."""
+    monkeypatch.setattr("spr_tool.pi_ui.diagnose", lambda: print("=== test ==="))
+    app.buttons.set_mapping("confirm", 19)  # remap confirm to Start (pin 19)
+    app.menu_index = 2  # Diagnostics (no connect() call needed)
+    app.buttons.button_start.is_pressed = True
+
+    app._handle_home_input()
+
+    assert app.state == PiApp.STATE_DIAGNOSTICS
 
 
 def test_home_menu_dpad_down_increments_index(app):
