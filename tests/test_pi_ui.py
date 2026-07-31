@@ -361,3 +361,34 @@ def test_setup_cancel_returns_home(app):
     app._handle_setup_input()
 
     assert app.state == PiApp.STATE_HOME
+
+
+# --- Task 2 (10-06): Learn Capture (S6a) ------------------------------------
+
+def test_learn_capture_ignores_dpad(app):
+    """D-pad presses during S6a Learn Capture are ignored (D-05/10-UI-SPEC.md)."""
+    app.state = PiApp.STATE_LEARN_CAPTURE
+    app.learn_role = "confirm"
+    app.buttons.set_mapping = unittest.mock.MagicMock()
+    app.buttons.dpad_up.is_pressed = True   # should be ignored
+    app.buttons.dpad_down.is_pressed = False
+
+    app._handle_learn_capture()
+
+    # D-pad is not in action_button_pins(), so no capture fires
+    app.buttons.set_mapping.assert_not_called()
+    assert app.state == PiApp.STATE_LEARN_CAPTURE
+
+
+def test_learn_capture_captures_spare_key(app):
+    """Pressing button_start (pin 19) while capturing 'confirm' applies + persists (D-04/D-06)."""
+    app.state = PiApp.STATE_LEARN_CAPTURE
+    app.learn_role = "confirm"
+    # Default: confirm=21, cancel=20. Press Start (pin 19) — distinct from cancel (20).
+    app.buttons.button_start.is_pressed = True
+    app.buttons.set_mapping = unittest.mock.MagicMock()
+
+    app._handle_learn_capture()
+
+    app.buttons.set_mapping.assert_called_once_with("confirm", 19)
+    assert app.state == PiApp.STATE_SETUP
