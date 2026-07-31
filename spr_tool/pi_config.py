@@ -1,38 +1,38 @@
 """
 Shared hardware/config constants for the Raspberry Pi Zero appliance UI (Phase 8).
 
-GPIO pin numbers below are PLACEHOLDERS — the exact BCM pin numbers for the
-purchased 1.54" touchscreen + button HAT (08-CONTEXT.md D-02) are unresolved per
-08-RESEARCH.md Open Question 1 (LOW confidence — product-family match only, not
-the exact purchased SKU). They MUST be confirmed against the physical unit
-(vendor wiki/silkscreen, or a "press each button, print pin" probe script per
-08-RESEARCH.md Pitfall 6) during the hardware-gated checkpoint in 08-07-PLAN.md,
-and this file updated with the real values before the systemd service is deployed
-for real field use. Every constant below is consumed by pi_buttons.py and
-pi_display.py so there is exactly one place to fix once hardware is in hand.
+GPIO pin numbers below are CONFIRMED against the physical unit: they were
+discovered on 2026-07-31 by running scripts/test_pi_hw.py on the real Pi Zero
++ button HAT and pressing each button in turn (Phase 9, 09-CONTEXT.md D-07/D-08;
+evidence recorded in .planning/phases/09-rpi-button-and-lcd-test-script/
+09-02-SUMMARY.md). They are no longer guesses. Every constant below is consumed
+by pi_buttons.py and pi_display.py, so this remains the single place to change
+if the HAT is ever replaced or re-wired -- re-run scripts/test_pi_hw.py to
+re-discover.
 """
 from pathlib import Path
 
 # --- GPIO button pins (BCM numbering) --------------------------------------
-# TBD: confirm against physical hardware (08-07-PLAN.md hardware checkpoint).
-BUTTON_A_PIN = 5        # Confirm/Select — placeholder, hardware-gated (Open Q1)
-BUTTON_B_PIN = 6        # Back/Cancel — placeholder, hardware-gated (Open Q1)
-DPAD_UP_PIN = 13        # placeholder, hardware-gated (Open Q1)
-DPAD_DOWN_PIN = 19      # placeholder, hardware-gated (Open Q1)
-DPAD_LEFT_PIN = 12      # reserved/unused this phase (08-UI-SPEC.md) — placeholder only
-DPAD_RIGHT_PIN = 16     # reserved/unused this phase (08-UI-SPEC.md) — placeholder only
+# Confirmed on hardware 2026-07-31 via scripts/test_pi_hw.py (Phase 9).
+BUTTON_A_PIN = 21      # Confirm/Select
+BUTTON_B_PIN = 20      # Back/Cancel
+DPAD_UP_PIN = 5
+DPAD_DOWN_PIN = 16
+DPAD_LEFT_PIN = 13     # reserved/unused by the appliance (08-UI-SPEC.md)
+DPAD_RIGHT_PIN = 6     # reserved/unused by the appliance (08-UI-SPEC.md)
 
 BUTTON_BOUNCE_TIME_S = 0.05   # gpiozero debounce, per 08-RESEARCH.md Pattern 2
 
 # --- SPI display pins (BCM numbering) ---------------------------------------
-# TBD: confirm against physical hardware (08-07-PLAN.md hardware checkpoint).
+# Confirmed on hardware 2026-07-31: the Display Check screen of
+# scripts/test_pi_hw.py rendered legibly with these DC/RST values.
 DISPLAY_SPI_PORT = 0
 DISPLAY_SPI_DEVICE = 0
-DISPLAY_GPIO_DC = 23     # placeholder, hardware-gated (Open Q1)
-DISPLAY_GPIO_RST = 24    # placeholder, hardware-gated (Open Q1)
+DISPLAY_GPIO_DC = 22
+DISPLAY_GPIO_RST = 27
 DISPLAY_WIDTH = 240
 DISPLAY_HEIGHT = 240
-DISPLAY_ROTATE = 0       # 0 unless the hardware checkpoint finds the HAT mounted rotated
+DISPLAY_ROTATE = 0       # 0 unless the HAT is mounted rotated
 
 # --- Active-firmware pointer (D-06/D-07) ------------------------------------
 # A small fixed folder of .hcpa files, with this single pointer marking which one
