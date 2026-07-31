@@ -83,6 +83,16 @@ Plans:
 - [x] 09-02-PLAN.md — Sync the probe to the Pi and run it on real hardware to capture true pin numbers (wave 2, hardware checkpoint)
 - [x] 09-03-PLAN.md — Write confirmed pins into `spr_tool/pi_config.py` + pin-collision guard tests (wave 3, autonomous)
 
+### Phase 10: Setup menu — remappable button keys
+
+**Goal:** Add a Setup menu to the Pi appliance UI that lets a technician remap the physical action buttons (A, B, and the spare X/Y/Start/Select keys) to their logical roles at runtime and persist the mapping — while the D-pad keys (Up/Down/Left/Right) remain fixed for navigation.
+**Requirements**: TBD
+**Depends on:** Phase 8 (`pi_ui.py` appliance UI, `pi_config.py`), Phase 9 (confirmed button BCM pins)
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd:plan-phase 10 to break down)
+
 ---
 
 ## v1.0 Completion Summary
