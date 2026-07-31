@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Completion Summary
 status: Executing Phase 10
-last_updated: "2026-07-31T12:50:15.859Z"
+last_updated: "2026-07-31T13:01:20.999Z"
 progress:
   total_phases: 10
   completed_phases: 9
   total_plans: 40
-  completed_plans: 38
+  completed_plans: 39
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -157,12 +157,13 @@ progress:
 | Phase 10 P03 | 286 | 2 tasks | 2 files |
 | Phase 10 P04 | 480 | 3 tasks | 2 files |
 | Phase 10 P05 | 600 | 3 tasks | 2 files |
+| Phase 10 P06 | 900 | 3 tasks | 2 files |
 
 ## Session Info
 
-- **Stopped at**: Completed Wave 2 — 10-03 (mapping-aware PiButtons, 6 buttons, 180 tests) + 10-04 (5 new render_* screens + 5-item Home Menu, 25 display tests)
+- **Stopped at**: Completed 10-06-PLAN.md (Setup Menu + Learn Capture + Reset Feedback; 9 new tests, 220 passing)
 - **Also pending**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
-- **Test status**: ~205 tests passing, 2 skipped (Windows symlink-privilege accommodation)
+- **Test status**: 220 passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-31
 
 ## Next Steps
@@ -196,5 +197,7 @@ progress:
 27. ~~Execute 10-02-PLAN.md (polkit power-off privilege plumbing — deploy/polkit/ + deploy.sh)~~ DONE (2026-07-31)
 28. ~~Execute 10-03-PLAN.md (mapping-aware PiButtons — 6 buttons, confirm/cancel resolution, set_mapping, reset)~~ DONE (2026-07-31)
 29. ~~Execute 10-04-PLAN.md (setup/power-off screen rendering: 5 new render_* functions, 5-item Home Menu, dynamic S1 footer)~~ DONE (2026-07-31)
-30. **NEXT**: Execute 10-05-PLAN.md through 10-07-PLAN.md (pi_ui mapping-aware dispatch, setup menu + learn mode, hardware checkpoint)
+30. ~~Execute 10-05-PLAN.md (mapping-aware PiApp dispatch + Power Off flow)~~ DONE (2026-07-31)
+31. ~~Execute 10-06-PLAN.md (Setup Menu S6 + Learn Capture S6a + Reset Feedback S6b + D-10 conflict re-prompt)~~ DONE (2026-07-31)
+32. **NEXT**: Execute 10-07-PLAN.md (hardware checkpoint — deploy + end-to-end key-remapping verification on Pi)
 30. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)

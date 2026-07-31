@@ -313,3 +313,128 @@ def test_shutting_down_calls_poweroff(app, monkeypatch):
     app._handle_shutting_down()
 
     poweroff_mock.assert_called_once()
+
+
+# --- Task 1 (10-06): Setup Menu (S6) ----------------------------------------
+
+def test_setup_menu_dpad_down_moves_index(app):
+    """D-pad Down increments setup_index by 1; wraps around at 3 rows."""
+    app.state = PiApp.STATE_SETUP
+    app.setup_index = 2
+    app.buttons.dpad_down.is_pressed = True
+
+    app._handle_setup_input()
+
+    assert app.setup_index == 0  # wrapped from 2 → 0 (3 rows total)
+
+
+def test_setup_row0_enters_learn_confirm(app):
+    """S6 row 0 (Remap Confirm) + confirm press → STATE_LEARN_CAPTURE, learn_role='confirm'."""
+    app.state = PiApp.STATE_SETUP
+    app.setup_index = 0
+    app.buttons.button_a.is_pressed = True  # default confirm (pin 21)
+
+    app._handle_setup_input()
+
+    assert app.state == PiApp.STATE_LEARN_CAPTURE
+    assert app.learn_role == "confirm"
+
+
+def test_setup_row2_reset_calls_reset_and_shows_feedback(app):
+    """S6 row 2 (Reset to Defaults) + confirm press → reset_to_defaults called + STATE_RESET_FEEDBACK."""
+    app.state = PiApp.STATE_SETUP
+    app.setup_index = 2
+    app.buttons.reset_to_defaults = unittest.mock.MagicMock()
+    app.buttons.button_a.is_pressed = True  # default confirm (pin 21)
+
+    app._handle_setup_input()
+
+    app.buttons.reset_to_defaults.assert_called_once()
+    assert app.state == PiApp.STATE_RESET_FEEDBACK
+
+
+def test_setup_cancel_returns_home(app):
+    """Cancel-mapped press in S6 Setup Menu → STATE_HOME."""
+    app.state = PiApp.STATE_SETUP
+    app.buttons.button_b.is_pressed = True  # default cancel (pin 20)
+
+    app._handle_setup_input()
+
+    assert app.state == PiApp.STATE_HOME
+
+
+# --- Task 2 (10-06): Learn Capture (S6a) ------------------------------------
+
+def test_learn_capture_ignores_dpad(app):
+    """D-pad presses during S6a Learn Capture are ignored (D-05/10-UI-SPEC.md)."""
+    app.state = PiApp.STATE_LEARN_CAPTURE
+    app.learn_role = "confirm"
+    app.buttons.set_mapping = unittest.mock.MagicMock()
+    app.buttons.dpad_up.is_pressed = True   # should be ignored
+    app.buttons.dpad_down.is_pressed = False
+
+    app._handle_learn_capture()
+
+    # D-pad is not in action_button_pins(), so no capture fires
+    app.buttons.set_mapping.assert_not_called()
+    assert app.state == PiApp.STATE_LEARN_CAPTURE
+
+
+def test_learn_capture_captures_spare_key(app):
+    """Pressing button_start (pin 19) while capturing 'confirm' applies + persists (D-04/D-06)."""
+    app.state = PiApp.STATE_LEARN_CAPTURE
+    app.learn_role = "confirm"
+    # Default: confirm=21, cancel=20. Press Start (pin 19) — distinct from cancel (20).
+    app.buttons.button_start.is_pressed = True
+    app.buttons.set_mapping = unittest.mock.MagicMock()
+
+    app._handle_learn_capture()
+
+    app.buttons.set_mapping.assert_called_once_with("confirm", 19)
+    assert app.state == PiApp.STATE_SETUP
+
+
+# --- Task 3 (10-06): D-10 conflict re-prompt + Reset Feedback (S6b) ----------
+
+def test_learn_capture_conflict_reprompts(app):
+    """Pressing the confirm pin while capturing 'cancel' triggers D-10 conflict re-prompt."""
+    app.state = PiApp.STATE_LEARN_CAPTURE
+    app.learn_role = "cancel"
+    # Default mapping: confirm=21 (A), cancel=20 (B). Press button_a (pin 21 = confirm).
+    app.buttons.button_a.is_pressed = True
+    app.buttons.set_mapping = unittest.mock.MagicMock()
+
+    app._handle_learn_capture()
+
+    # D-10: set_mapping must NOT be called
+    app.buttons.set_mapping.assert_not_called()
+    # Must stay in S6a
+    assert app.state == PiApp.STATE_LEARN_CAPTURE
+    # Conflict label: pin 21 → "A", other_role_name → "CONFIRM"
+    assert app.learn_conflict == ("A", "CONFIRM")
+
+
+def test_learn_capture_valid_after_conflict_clears_flag(app):
+    """After a conflict, pressing a distinct key clears learn_conflict and applies capture."""
+    app.state = PiApp.STATE_LEARN_CAPTURE
+    app.learn_role = "cancel"
+    app.learn_conflict = ("A", "CONFIRM")  # simulate previous conflict
+    # Default: confirm=21 (A), cancel=20 (B). Press X (pin 15) — distinct from confirm (21).
+    app.buttons.button_x.is_pressed = True
+    app.buttons.set_mapping = unittest.mock.MagicMock()
+
+    app._handle_learn_capture()
+
+    app.buttons.set_mapping.assert_called_once_with("cancel", 15)
+    assert app.learn_conflict is None
+    assert app.state == PiApp.STATE_SETUP
+
+
+def test_reset_feedback_auto_returns_to_setup(app, monkeypatch):
+    """S6b auto-transition: _handle_reset_feedback sleeps 1.2s then sets state to S6."""
+    monkeypatch.setattr("spr_tool.pi_ui.time.sleep", lambda s: None)
+    app.state = PiApp.STATE_RESET_FEEDBACK
+
+    app._handle_reset_feedback()
+
+    assert app.state == PiApp.STATE_SETUP
