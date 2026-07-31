@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: Completion Summary
 status: Executing Phase 10
-last_updated: "2026-07-31T12:23:56.183Z"
+last_updated: "2026-07-31T12:36:58.113Z"
 progress:
   total_phases: 10
   completed_phases: 9
   total_plans: 40
-  completed_plans: 34
+  completed_plans: 36
 ---
 
 # Project State: SPR 7800S Radio Programming Tool
@@ -33,11 +33,11 @@ progress:
 
 ## Current Status
 
-- **Phase**: 10-setup-menu-key-remapping — **In Progress** (1/7 plans: 10-01 foundation modules complete)
+- **Phase**: 10-setup-menu-key-remapping — **In Progress** (3/7 plans: 10-01, 10-02, 10-03 complete)
 - **Milestone**: v1.0 shipped (2026-06-09); v1.1 in progress (Phase 7 done, Phase 8 mid-execution/paused, Phase 9 complete, Phase 10 started)
-- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 through 08-06 complete (6/7); 08-07 still paused at Task 3 (checkpoint:human-verify — physical hardware bring-up); Phase 9 has 3 plans (09-01 through 09-03), all complete; Phase 10 has 7 plans, 10-01 complete
+- **Progress**: Phases 1-7 complete; Phase 8 has 7 plans (08-01 through 08-07); 08-01 through 08-06 complete (6/7); 08-07 still paused at Task 3 (checkpoint:human-verify — physical hardware bring-up); Phase 9 has 3 plans (09-01 through 09-03), all complete; Phase 10 has 7 plans, 10-01/10-02/10-03 complete
 - **Created**: 2026-05-29
-- **Last Updated**: 2026-07-31 (10-01 complete: spare-key pin constants BUTTON_X_PIN=15/BUTTON_Y_PIN=12/BUTTON_START_PIN=19/BUTTON_SELECT_PIN=26 + BUTTON_PIN_LABELS added to `spr_tool/pi_config.py`; `spr_tool/pi_button_map.py` created with D-09 fallback + D-10 invariant + atomic writes; `spr_tool/pi_power.py` injectable shutdown seam; 26 new tests green)
+- **Last Updated**: 2026-07-31 (10-03 complete: PiButtons extended with 6 action buttons + _action_buttons pin-keyed dict + mapping-aware confirm_pressed/cancel_pressed/set_mapping/reset_to_defaults + wait_for_confirm rewired to use confirm_pressed/cancel_pressed; 11 tests passing)
 
 ## Key Decisions
 
@@ -154,12 +154,13 @@ progress:
 | 09 | 03 | 1320 | 2/2 | 4 |
 | Phase 10 P01 | 181 | 3 tasks | 6 files |
 | Phase 10 P02 | 154 | 2 tasks | 2 files |
+| Phase 10 P03 | 286 | 2 tasks | 2 files |
 
 ## Session Info
 
-- **Stopped at**: Completed Wave 1 — 10-01 (foundation modules: spare pins, pi_button_map, pi_power; 203 tests) + 10-02 (polkit privilege plumbing for D-16)
+- **Stopped at**: Completed 10-03-PLAN.md (mapping-aware PiButtons)
 - **Also pending**: `.planning/phases/08-raspberry-pi-deployment/08-07-PLAN.md` (Task 3, step 2 onward — idempotent redeploy, D-pad/display re-check with confirmed pins, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
-- **Test status**: 203 tests passing (177 + 26 new), 2 skipped (Windows symlink-privilege accommodation)
+- **Test status**: 180 tests passing, 2 skipped (Windows symlink-privilege accommodation)
 - **Last session**: 2026-07-31
 
 ## Next Steps
@@ -188,14 +189,11 @@ progress:
 22. ~~Execute 09-03-PLAN.md (write confirmed pins into `spr_tool/pi_config.py`, strip placeholder language, add D-08 guard tests)~~ DONE
 23. ~~Discuss Phase 10 (Setup menu — remappable button keys) — 10-CONTEXT.md created (D-01–D-17), Power Off menu item folded in~~ DONE (2026-07-31)
 24. ~~Generate + approve Phase 10 UI-SPEC (`/gsd:ui-phase 10`) — 10-UI-SPEC.md, checker PASS 6/6~~ DONE (2026-07-31)
-<<<<<<< HEAD
+
+
 25. ~~Plan Phase 10 — `/gsd:plan-phase 10` — 7 plans created~~ DONE (2026-07-31)
 26. ~~Execute 10-01-PLAN.md (spare-key pins + BUTTON_PIN_LABELS + pi_button_map + pi_power foundation)~~ DONE (2026-07-31)
-27. **NEXT**: Execute 10-02-PLAN.md
-28. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
-=======
-25. ~~Plan Phase 10 — `/gsd:plan-phase 10`~~ DONE (2026-07-31, 7 plans created)
-25a. ~~Execute 10-02-PLAN.md (polkit power-off privilege plumbing — deploy/polkit/ + deploy.sh)~~ DONE (2026-07-31)
-25b. **NEXT**: Continue executing Phase 10 plans (10-01 and 10-03 through 10-07)
-26. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
->>>>>>> worktree-agent-ac2100bd836a6aac8
+27. ~~Execute 10-02-PLAN.md (polkit power-off privilege plumbing — deploy/polkit/ + deploy.sh)~~ DONE (2026-07-31)
+28. ~~Execute 10-03-PLAN.md (mapping-aware PiButtons — 6 buttons, confirm/cancel resolution, set_mapping, reset)~~ DONE (2026-07-31)
+29. **NEXT**: Execute 10-04-PLAN.md through 10-07-PLAN.md (setup menu screen, learn mode, pi_ui integration, power-off)
+30. **Also pending**: Resume `08-07-PLAN.md` Task 3 (physical hardware bring-up) from step 2 — redeploy `spr_tool/pi_config.py`'s corrected pins to the Pi, restart `spr-tool-pi` systemd service, and complete the remaining bring-up steps (idempotent redeploy check, display/D-pad re-verify, radio USB smoke test, D-05 confirm-gate check, boot-to-UI test)
