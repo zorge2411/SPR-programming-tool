@@ -85,8 +85,8 @@ Plans:
 
 ### Phase 10: Setup menu — remappable button keys
 
-**Goal:** Add a Setup menu to the Pi appliance UI that lets a technician remap the physical action buttons (A, B, and the spare X/Y/Start/Select keys) to their logical roles at runtime and persist the mapping — while the D-pad keys (Up/Down/Left/Right) remain fixed for navigation.
-**Requirements**: TBD
+**Goal:** Add a Setup menu to the Pi appliance UI that lets a technician remap the physical action buttons (A, B, and the spare X/Y/Start/Select keys) to their logical roles at runtime and persist the mapping — while the D-pad keys (Up/Down/Left/Right) remain fixed for navigation. Also add a physical-confirm-gated "Power Off" Home Menu item for clean on-device SD-card shutdown (folded in during discuss-phase 2026-07-31).
+**Requirements**: No formal REQ-IDs (v1.1 add-on phase). Scope governed by 10-CONTEXT.md's locked decisions D-01 through D-17.
 **Depends on:** Phase 8 (`pi_ui.py` appliance UI, `pi_config.py`), Phase 9 (confirmed button BCM pins)
 **Plans:** 0 plans
 
