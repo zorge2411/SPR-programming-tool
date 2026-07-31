@@ -16,6 +16,21 @@ from pathlib import Path
 # Confirmed on hardware 2026-07-31 via scripts/test_pi_hw.py (Phase 9).
 BUTTON_A_PIN = 21      # Confirm/Select
 BUTTON_B_PIN = 20      # Back/Cancel
+BUTTON_X_PIN = 15      # spare action key (assignable to Confirm/Cancel, D-02)
+BUTTON_Y_PIN = 12      # spare action key (assignable to Confirm/Cancel, D-02)
+BUTTON_START_PIN = 19  # spare action key (assignable to Confirm/Cancel, D-02)
+BUTTON_SELECT_PIN = 26 # spare action key (assignable to Confirm/Cancel, D-02)
+
+# BCM pin -> printed HAT label, for on-screen mapping display (10-UI-SPEC.md).
+BUTTON_PIN_LABELS = {
+    BUTTON_A_PIN: "A",
+    BUTTON_B_PIN: "B",
+    BUTTON_X_PIN: "X",
+    BUTTON_Y_PIN: "Y",
+    BUTTON_START_PIN: "Start",
+    BUTTON_SELECT_PIN: "Select",
+}
+
 DPAD_UP_PIN = 5
 DPAD_DOWN_PIN = 16
 DPAD_LEFT_PIN = 13     # reserved/unused by the appliance (08-UI-SPEC.md)
