@@ -104,12 +104,13 @@ The Harris SPR 7800S uses a USB CDC (Communications Device Class) protocol:
 
 - **Phase 8:** Pi Zero appliance UI foundation (pi_config, pi_buttons, pi_display, deploy.sh). 08-07 Task 3 was paused awaiting real GPIO pin numbers.
 - **Phase 9 — COMPLETE (2026-07-31):** Built `scripts/test_pi_hw.py`, a permanent combined button + LCD bring-up probe, and ran it on the physical Pi Zero. Discovered the real BCM pins (A=21, B=20, D-pad Up=5/Down=16/Left=13/Right=6) and confirmed the LCD's DC=22/RST=27 (the 23/24 placeholders were wrong), resolving the GPIO-23 conflict. Wrote the confirmed values into `spr_tool/pi_config.py` with regression guards — **unblocking Phase 8's paused 08-07 Task 3 step 1**. 177 tests passing.
+- **Phase 10 — COMPLETE (2026-07-31):** Added a Setup menu letting a technician remap the physical action buttons (A/B/X/Y/Start/Select) to Confirm/Cancel at runtime via press-to-assign learn mode, persisted to `~/.config/spr-tool/button_map.json` (survives reboot and redeploys) with silent fallback to defaults and a duplicate-button guard (D-10). D-pad stays fixed navigation. Added a physical-confirm-gated "Power Off" Home Menu item for clean on-device shutdown, authorized for the non-root service user via a Trixie-era polkit `.rules` file installed by `deploy.sh`. All 17 locked decisions (D-01–D-17) hardware-verified on the physical Pi. 220 tests passing.
 
 ### Planned: v1.1+ (Post-MVP)
 - Phase 7: Operations & Monitoring (multiple radios, advanced logging)
 - Resume Phase 8 08-07 Task 3 steps 2-6: redeploy corrected `pi_config.py` to the Pi and restart the `spr-tool-pi` service with the real pinout.
 
-Last updated: 2026-07-31
+Last updated: 2026-07-31 (Phase 10 complete)
 
 ## Decisions Made
 - **CLI/UI stack**: questionary (interactive file browser) + rich (progress bar) — chosen Phase 2 (D-08). NOT textual.
