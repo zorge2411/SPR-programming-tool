@@ -7,6 +7,12 @@ Type=simple
 User=peter
 Group=peter
 SupplementaryGroups=spi gpio
+# lgpio creates a .lgd-nfy* notification FIFO in the process CWD at import time.
+# A systemd service defaults to CWD=/ (not writable by peter), so the lgpio import
+# fails, gpiozero silently falls back to the native/sysfs pin factory, and that is
+# broken on this Trixie kernel -> Errno 22 crash loop. Pin the CWD to a writable
+# dir so lgpio initialises and the LGPIOFactory is used. (Found Phase 9, 2026-07-31.)
+WorkingDirectory=/home/peter/spr-tool
 ExecStart=/home/peter/spr-tool-venv/bin/spr-tool-pi
 Restart=on-failure
 RestartSec=2
