@@ -11,11 +11,60 @@ class FakeButton:
 
 
 class FakeButtons:
+    """Fake PiButtons that mirrors the real PiButtons API (D-12 mapping-aware).
+
+    Default mapping: Confirm=A (pin 21), Cancel=B (pin 20) — same as pi_config
+    defaults. Use set_mapping() to remap for mapping-aware tests.
+    """
+
     def __init__(self):
         self.button_a = FakeButton()
         self.button_b = FakeButton()
+        self.button_x = FakeButton()
+        self.button_y = FakeButton()
+        self.button_start = FakeButton()
+        self.button_select = FakeButton()
         self.dpad_up = FakeButton()
         self.dpad_down = FakeButton()
+        self._confirm_pin = 21  # default: A
+        self._cancel_pin = 20   # default: B
+        self._action_buttons = {
+            21: self.button_a,
+            20: self.button_b,
+            15: self.button_x,
+            12: self.button_y,
+            19: self.button_start,
+            26: self.button_select,
+        }
+
+    def confirm_pressed(self) -> bool:
+        return self._action_buttons[self._confirm_pin].is_pressed
+
+    def cancel_pressed(self) -> bool:
+        return self._action_buttons[self._cancel_pin].is_pressed
+
+    def confirm_pin(self) -> int:
+        return self._confirm_pin
+
+    def cancel_pin(self) -> int:
+        return self._cancel_pin
+
+    def wait_for_confirm(self, timeout=None) -> bool:
+        """Non-blocking default; override with MagicMock in tests that use it."""
+        return False
+
+    def set_mapping(self, role: str, pin: int) -> None:
+        if role == "confirm":
+            self._confirm_pin = pin
+        elif role == "cancel":
+            self._cancel_pin = pin
+
+    def reset_to_defaults(self) -> None:
+        self._confirm_pin = 21
+        self._cancel_pin = 20
+
+    def action_button_pins(self) -> list:
+        return list(self._action_buttons)
 
 
 @pytest.fixture
@@ -24,6 +73,38 @@ def app():
     buttons = FakeButtons()
     device = unittest.mock.MagicMock()
     return PiApp(radio, buttons, device)
+
+
+def test_home_menu_select_uses_mapped_confirm(app, monkeypatch):
+    """D-12: confirm_pressed() resolves the active mapping, not hardcoded button_a."""
+    monkeypatch.setattr("spr_tool.pi_ui.diagnose", lambda: print("=== test ==="))
+    app.buttons.set_mapping("confirm", 19)  # remap confirm to Start (pin 19)
+    app.menu_index = 2  # Diagnostics (no connect() call needed)
+    app.buttons.button_start.is_pressed = True
+
+    app._handle_home_input()
+
+    assert app.state == PiApp.STATE_DIAGNOSTICS
+
+
+def test_home_row3_enters_setup(app):
+    """S0 row 3 (Setup) transitions to STATE_SETUP (10-UI-SPEC.md S6)."""
+    app.menu_index = 3
+    app.buttons.button_a.is_pressed = True  # default confirm
+
+    app._handle_home_input()
+
+    assert app.state == PiApp.STATE_SETUP
+
+
+def test_home_row4_enters_power_off_confirm(app):
+    """S0 row 4 (Power Off) transitions to STATE_POWER_OFF_CONFIRM (10-UI-SPEC.md S7)."""
+    app.menu_index = 4
+    app.buttons.button_a.is_pressed = True  # default confirm
+
+    app._handle_home_input()
+
+    assert app.state == PiApp.STATE_POWER_OFF_CONFIRM
 
 
 def test_home_menu_dpad_down_increments_index(app):
@@ -199,3 +280,36 @@ def test_upload_verify_failure_records_audit_trail(app_with_pending_upload, monk
     record_mock.assert_called_once()
     assert record_mock.call_args.kwargs["status"] == "failed"
     assert record_mock.call_args.kwargs["exit_code"] == 3
+
+
+# --- Task 3: Power Off flow (S7 / S7a) --------------------------------------
+
+def test_power_off_confirm_yes_transitions_to_shutting_down(app):
+    """S7 Confirm → S7a (Shutting Down). Reuses wait_for_confirm gate."""
+    app.buttons.wait_for_confirm = unittest.mock.MagicMock(return_value=True)
+    app.state = PiApp.STATE_POWER_OFF_CONFIRM
+
+    app._handle_power_off_confirm_input()
+
+    app.buttons.wait_for_confirm.assert_called_once_with(timeout=None)
+    assert app.state == PiApp.STATE_SHUTTING_DOWN
+
+
+def test_power_off_confirm_cancel_returns_home(app):
+    """S7 Cancel → S0 (Home). Single-gate discipline preserved (decision 43)."""
+    app.buttons.wait_for_confirm = unittest.mock.MagicMock(return_value=False)
+    app.state = PiApp.STATE_POWER_OFF_CONFIRM
+
+    app._handle_power_off_confirm_input()
+
+    assert app.state == PiApp.STATE_HOME
+
+
+def test_shutting_down_calls_poweroff(app, monkeypatch):
+    """S7a: _handle_shutting_down() calls pi_power.poweroff() — dev host never halts."""
+    poweroff_mock = unittest.mock.MagicMock()
+    monkeypatch.setattr(pi_ui_module.pi_power, "poweroff", poweroff_mock)
+
+    app._handle_shutting_down()
+
+    poweroff_mock.assert_called_once()

@@ -11,7 +11,7 @@ import io
 import os
 import sys
 
-from spr_tool import audit_trail, pi_display, protocol
+from spr_tool import audit_trail, pi_config, pi_display, pi_power, protocol
 from spr_tool.cli import _DETAIL_CATEGORIES, _field_label
 from spr_tool.pi_buttons import PiButtons
 from spr_tool.pi_firmware_pointer import NoActiveFirmwareError, get_active_firmware_path
@@ -71,6 +71,12 @@ class PiApp:
     STATE_RADIO_INFO = "S4"
     STATE_DIAGNOSTICS = "S5"
     STATE_ERROR = "S_ERR"
+    # Phase 10 states — shared contract (10-05/10-06 boundary)
+    STATE_SETUP = "S6"
+    STATE_LEARN_CAPTURE = "S6a"
+    STATE_RESET_FEEDBACK = "S6b"
+    STATE_POWER_OFF_CONFIRM = "S7"
+    STATE_SHUTTING_DOWN = "S7a"
 
     def __init__(self, radio: SPRRadio, buttons: PiButtons, device):
         self.radio = radio
@@ -78,6 +84,7 @@ class PiApp:
         self.device = device
         self.state = self.STATE_HOME
         self.menu_index = 0
+        self.setup_index = 0  # highlight cursor for S6 Setup Menu (10-06)
         self.info_heading = "Radio Info"
         self.info_fields: list[tuple[str, str]] = []
         self.info_scroll = 0
@@ -132,6 +139,8 @@ class PiApp:
                 ),
             )
         elif self.state == self.STATE_UPLOAD_CONFIRM:
+            confirm_label = pi_config.BUTTON_PIN_LABELS[self.buttons.confirm_pin()]
+            cancel_label = pi_config.BUTTON_PIN_LABELS[self.buttons.cancel_pin()]
             pi_display.render_frame(
                 self.device,
                 lambda d: pi_display.render_upload_confirm(
@@ -139,6 +148,8 @@ class PiApp:
                     self.pending_firmware_path.name,
                     self.pending_firmware_path.stat().st_size,
                     self.pending_serial,
+                    confirm_label,
+                    cancel_label,
                 ),
             )
         elif self.state == self.STATE_NO_FIRMWARE:
@@ -164,6 +175,18 @@ class PiApp:
                     d, self.result_heading, self.result_body, self.result_variant
                 ),
             )
+        elif self.state == self.STATE_POWER_OFF_CONFIRM:
+            confirm_label = pi_config.BUTTON_PIN_LABELS[self.buttons.confirm_pin()]
+            cancel_label = pi_config.BUTTON_PIN_LABELS[self.buttons.cancel_pin()]
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_power_off_confirm(d, confirm_label, cancel_label),
+            )
+        elif self.state == self.STATE_SHUTTING_DOWN:
+            pi_display.render_frame(
+                self.device,
+                lambda d: pi_display.render_shutting_down(d),
+            )
         else:
             raise NotImplementedError(f"_render: unhandled state {self.state!r}")
 
@@ -182,6 +205,10 @@ class PiApp:
             pass
         elif self.state == self.STATE_UPLOAD_RESULT:
             self._handle_upload_result_input()
+        elif self.state == self.STATE_POWER_OFF_CONFIRM:
+            self._handle_power_off_confirm_input()
+        elif self.state == self.STATE_SHUTTING_DOWN:
+            self._handle_shutting_down()
         else:
             raise NotImplementedError(f"_step: unhandled state {self.state!r}")
 
@@ -198,11 +225,16 @@ class PiApp:
                 self._enter_radio_info()
             elif self.menu_index == 2:
                 self._enter_diagnostics()
+            elif self.menu_index == 3:
+                self.state = self.STATE_SETUP
+                self.setup_index = 0  # reset highlight to first Setup row
+            elif self.menu_index == 4:
+                self.state = self.STATE_POWER_OFF_CONFIRM
 
     def _poll_nav_input(self) -> str | None:
         """Single-shot poll (checked once per _step() call, not blocking) for
-        D-pad Up/Down or button A — button B has no Home-screen action. Returns
-        one of 'up', 'down', 'a', or None."""
+        D-pad Up/Down or the mapped Confirm button (D-12). Returns one of 'up',
+        'down', 'a', or None."""
         import time
 
         if self.buttons.dpad_up.is_pressed:
@@ -211,7 +243,7 @@ class PiApp:
         if self.buttons.dpad_down.is_pressed:
             time.sleep(NAV_POLL_INTERVAL_S)
             return "down"
-        if self.buttons.button_a.is_pressed:
+        if self.buttons.confirm_pressed():
             time.sleep(NAV_POLL_INTERVAL_S)
             return "a"
         return None
@@ -224,7 +256,7 @@ class PiApp:
         self.state = self.STATE_ERROR
 
     def _handle_error_input(self) -> None:
-        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+        if self.buttons.confirm_pressed() or self.buttons.cancel_pressed():
             self.state = self.error_return_state
 
     def _enter_upload(self) -> None:
@@ -266,7 +298,7 @@ class PiApp:
             self.state = self.STATE_HOME
 
     def _handle_no_firmware_input(self) -> None:
-        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+        if self.buttons.confirm_pressed() or self.buttons.cancel_pressed():
             self.state = self.STATE_HOME
 
     def _on_upload_progress(self, sent: int, total: int) -> None:
@@ -340,8 +372,22 @@ class PiApp:
         self.state = self.STATE_UPLOAD_RESULT
 
     def _handle_upload_result_input(self) -> None:
-        if self.buttons.button_a.is_pressed or self.buttons.button_b.is_pressed:
+        if self.buttons.confirm_pressed() or self.buttons.cancel_pressed():
             self.state = self.STATE_HOME
+
+    def _handle_power_off_confirm_input(self) -> None:
+        """S7 Power Off Confirm — reuses the single D-05 gate (single-gate discipline,
+        decision 43). Confirm → S7a; Cancel → HOME. No bespoke poll loop."""
+        confirmed = self.buttons.wait_for_confirm(timeout=None)
+        if confirmed:
+            self.state = self.STATE_SHUTTING_DOWN
+        else:
+            self.state = self.STATE_HOME
+
+    def _handle_shutting_down(self) -> None:
+        """S7a — S7a frame already rendered by _render; now halt (D-16/D-17).
+        pi_power is monkeypatched in tests so the dev host never actually halts."""
+        pi_power.poweroff()
 
     def _enter_radio_info(self) -> None:
         try:
@@ -382,7 +428,7 @@ class PiApp:
         if self.buttons.dpad_down.is_pressed:
             time.sleep(NAV_POLL_INTERVAL_S)
             return "down"
-        if self.buttons.button_b.is_pressed:
+        if self.buttons.cancel_pressed():
             time.sleep(NAV_POLL_INTERVAL_S)
             return "b"
         return None
