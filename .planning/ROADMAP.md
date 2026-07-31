@@ -68,6 +68,16 @@ Delivered: USB protocol, firmware upload (587 KB tested), verification, extended
 Future enhancements:
 - Phase 9+: Additional features (TBD based on user feedback)
 
+### Phase 9: RPI button and LCD test script
+
+**Goal:** [To be planned]
+**Requirements**: TBD
+**Depends on:** Phase 8
+**Plans:** 0 plans
+
+Plans:
+- [ ] TBD (run /gsd:plan-phase 9 to break down)
+
 ---
 
 ## v1.0 Completion Summary

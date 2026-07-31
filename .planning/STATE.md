@@ -24,6 +24,7 @@ progress:
 - Phase 7 added and completed (v1.1): Upload Success Details — frequency shown in upload success message.
 - Phase 8 added via /gsd:add-phase (2026-06-09): Raspberry Pi Zero Deployment — deploy spr-tool to a Pi Zero at 192.168.68.117 with LCD + physical buttons, via SSH/SCP. Scope is draft-only; many open questions (LCD driver, GPIO pinout, single USB-OTG port contention with radio, headless service story) — needs `/gsd:discuss-phase 8` before planning.
 - Phase 8 discussed 2026-07-30: confirmed original Pi Zero v1.3 (not Zero 2W) with a 1.54" resistive touchscreen + physical D-pad/action-button HAT (product link in 08-CONTEXT.md). Locked as a **standalone appliance** — touchscreen/buttons drive Upload + Info/Diagnostics, physical-button confirm (not touch, to avoid accidental taps), small fixed firmware-file set with a config pointer (no on-device browsing), SSH/SCP-only delivery, repeatable deploy script, systemd autostart on boot. Flagged risk: `libusb` PyPI wheel may not ship an armv6l/armhf build — may need system `apt` libusb instead (research item, see 08-CONTEXT.md canonical_refs).
+- Phase 9 added via /gsd:add-phase (2026-07-30): RPI button and LCD test script — not yet planned; depends on Phase 8 (which is mid-execution, paused at the 08-07 Task 3 hardware bring-up checkpoint).
 
 ## Current Status
 
