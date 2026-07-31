@@ -70,6 +70,37 @@ def test_scan_skips_unavailable_pin():
     assert [pin for pin, _reason in skipped] == [23]
 
 
+class _FakeLgpioError(Exception):
+    """Mimics lgpio.error, which is a plain Exception subclass -- NOT a
+    GPIOZeroError. On the real Pi's lgpio backend, claiming an already-owned pin
+    (e.g. 23, held by the display's DC line) raises this, and the original
+    GPIOZeroError-only guard let it crash the whole scan (found on hardware
+    2026-07-31)."""
+
+
+def _factory_raising(exc_type, bad_pins):
+    def factory(pin, bounce_time=None, pull_up=True):
+        if pin in bad_pins:
+            raise exc_type(f"GPIO busy: {pin}")
+        return FakeButton(pin, bounce_time=bounce_time, pull_up=pull_up)
+
+    return factory
+
+
+def test_scan_skips_pin_raising_non_gpiozero_error():
+    """Regression (09-02): a raw lgpio-style error on one pin must be skipped and
+    the remaining candidates must still construct -- the scan never crashes
+    (D-01), regardless of the exception class the pin factory raises."""
+    buttons, skipped = hw.build_buttons(
+        hw.CANDIDATE_PINS, button_factory=_factory_raising(_FakeLgpioError, {23})
+    )
+
+    assert 23 not in buttons
+    assert len(buttons) == len(hw.CANDIDATE_PINS) - 1
+    assert [pin for pin, _reason in skipped] == [23]
+    assert "_FakeLgpioError" in skipped[0][1]
+
+
 def test_edge_detection_dedupes_held_press():
     btn = FakeButton(5)
     buttons = {5: btn}

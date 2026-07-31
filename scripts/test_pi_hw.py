@@ -37,7 +37,6 @@ import sys
 import time
 
 from gpiozero import Button
-from gpiozero.exc import GPIOZeroError
 
 from spr_tool import pi_config, pi_display
 
@@ -72,9 +71,18 @@ def build_buttons(pins, *, button_factory=Button, bounce_time=None, pull_up=True
     for pin in pins:
         try:
             buttons[pin] = button_factory(pin, bounce_time=bounce_time, pull_up=pull_up)
-        except GPIOZeroError as exc:
-            skipped.append((pin, str(exc)))
-            print(f"WARN: skipping candidate pin {pin}: {exc}", file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001 -- bring-up probe: ANY per-pin
+            # failure must be skipped, not abort the whole scan (D-01). The lgpio
+            # backend on the real Pi raises a RAW `lgpio.error` ("GPIO busy") --
+            # NOT a GPIOZeroError -- when a candidate pin is already claimed (e.g.
+            # pin 23, owned by the display's DC line). The original
+            # GPIOZeroError-only guard let that through and crashed the scan.
+            # Discovered on hardware 2026-07-31; see 09-02-SUMMARY.md.
+            skipped.append((pin, f"{type(exc).__name__}: {exc}"))
+            print(
+                f"WARN: skipping candidate pin {pin}: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
     return buttons, skipped
 
 
